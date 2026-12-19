@@ -18,7 +18,7 @@ import {
   getBlockadedSquares,
   getRollStakes,
   isHomeUnlocked,
-} from './ludo-engine.js?v=20261219g';
+} from './ludo-engine.js?v=20261219h';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -1156,7 +1156,7 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
         const isCrescendo = isHighPayoff && i >= Math.max(0, path.length - 2);
         const targetScale = toPos === FINISH_POS && isLast ? 0.64 : 0.96;
         const hopLift = isCrescendo ? 0.62 : 0.38;
-        const hopDur = isCrescendo ? 168 : 104;
+        const hopDur = isCrescendo ? 118 : 72;
         await animateArc(node, curX, curY, tx, ty, hopLift, targetScale, hopDur, myToken);
         if (myToken !== animToken) return false;
         onStepSound?.(i);
@@ -1175,7 +1175,7 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
     if (opts.captured && opts.captured.length > 0) {
       spawnBurst(endX, endY, 'capture', pal.fill);
       triggerShake();
-      await new Promise((r) => window.setTimeout(r, 95));
+      await new Promise((r) => window.setTimeout(r, 70));
       if (myToken !== animToken) return false;
 
       const returnJobs = opts.captured.map((hit) => {
@@ -1183,7 +1183,7 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
         if (!vNode) return Promise.resolve();
         tokensLayer.appendChild(vNode);
         const [hx, hy] = rot(...getTokenGridCoords(hit.color, hit.tokenIndex, -1));
-        return animateArc(vNode, endX, endY, hx, hy + 0.16, 1.15, 0.84, 360, myToken).then(() =>
+        return animateArc(vNode, endX, endY, hx, hy + 0.16, 1.15, 0.84, 260, myToken).then(() =>
           squashBounce(vNode, hx, hy + 0.16, 0.84, myToken)
         );
       });

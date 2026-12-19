@@ -34,10 +34,10 @@ import {
   getTotalRollHistogram,
   computeMatchAwards,
   activeSeatColors,
-} from './ludo-engine.js?v=20261219g';
-import { createBoardRenderer } from './ui-board.js?v=20261219g';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261219g';
-import { createSoundEngine } from './sound.js?v=20261219g';
+} from './ludo-engine.js?v=20261219h';
+import { createBoardRenderer } from './ui-board.js?v=20261219h';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261219h';
+import { createSoundEngine } from './sound.js?v=20261219h';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -361,7 +361,7 @@ function loadSavedRules() {
     firstWinnerEnds: Boolean(saved.firstWinnerEnds),
     chargeEnabled: Boolean(saved.chargeEnabled),
     blockadeEnabled: Boolean(saved.blockadeEnabled),
-    turnTimerSec: [0, 15, 20, 30].includes(Number(saved.turnTimerSec)) ? Number(saved.turnTimerSec) : DEFAULT_RULES.turnTimerSec,
+    turnTimerSec: [0, 10, 15, 20, 30].includes(Number(saved.turnTimerSec)) ? Number(saved.turnTimerSec) : DEFAULT_RULES.turnTimerSec,
     seatsLocked: false,
     allowBots: false,
   };
@@ -1692,8 +1692,8 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
   if (!reduced) {
     const isTense = suspense === 'high' || suspense === 'clutch';
     const intervals = quickFinish
-      ? (isTense ? [80, 120, 165] : [60, 90])
-      : (isTense ? [48, 60, 74, 92, 118, 155, 205] : [42, 52, 62, 74, 90, 110]);
+      ? (isTense ? [60, 85, 110] : [45, 65])
+      : (isTense ? [36, 46, 56, 70, 92] : [30, 38, 46, 56]);
     let lastFace = 0;
     for (const ms of intervals) {
       if (token !== app.diceRollToken) return false;
@@ -1719,7 +1719,7 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
     dom.dieFace.classList.add('is-miss');
     sound.playForfeit();
     board.showCallout('Three 6s, pass', 'miss');
-    await new Promise((r) => window.setTimeout(r, reduced ? 260 : 720));
+    await new Promise((r) => window.setTimeout(r, reduced ? 180 : 420));
   } else if (outcomeType === 'no_moves') {
     dom.dieFace.classList.add('is-miss');
     if (nearMiss) {
@@ -1728,17 +1728,17 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
     } else {
       board.showCallout(`Rolled ${finalValue}, no moves`, 'miss');
     }
-    await new Promise((r) => window.setTimeout(r, reduced ? 220 : 640));
+    await new Promise((r) => window.setTimeout(r, reduced ? 140 : 340));
   } else if (finalValue === 6) {
     dom.dieFace.classList.add('is-six');
     board.showCallout('SIX! Bonus roll', 'six');
-    await new Promise((r) => window.setTimeout(r, reduced ? 120 : 280));
+    await new Promise((r) => window.setTimeout(r, reduced ? 90 : 180));
   } else if (nearMiss) {
     sound.playNearMiss();
     board.showCallout(nearMiss.kind === 'match_point' ? 'Missed win by 1!' : 'Missed capture by 1!', 'miss');
-    await new Promise((r) => window.setTimeout(r, reduced ? 120 : 420));
+    await new Promise((r) => window.setTimeout(r, reduced ? 90 : 240));
   } else {
-    await new Promise((r) => window.setTimeout(r, reduced ? 60 : 160));
+    await new Promise((r) => window.setTimeout(r, reduced ? 40 : 95));
   }
 
   if (token !== app.diceRollToken) {
@@ -2047,20 +2047,20 @@ function scheduleAutomation() {
             executeRoll();
           }
         }
-      }, 480);
+      }, 320);
     } else if (app.state.turnPhase === 'choose_die') {
       app.botTimer = window.setTimeout(() => {
         if (isAuthority() && app.state.phase === 'playing' && app.state.turnPhase === 'choose_die') {
           executeSelectDie(chooseBotDieOption(app.state));
         }
-      }, 520);
+      }, 340);
     } else if (app.state.turnPhase === 'move') {
       app.botTimer = window.setTimeout(() => {
         if (isAuthority() && app.state.phase === 'playing' && app.state.turnPhase === 'move') {
           const choice = chooseBotMove(app.state);
           if (choice !== null) executeMove(choice);
         }
-      }, 440);
+      }, 280);
     }
     return;
   }
@@ -2078,7 +2078,7 @@ function scheduleAutomation() {
         ) {
           executeMove(legal[0].tokenIndex);
         }
-      }, 540);
+      }, 240);
       return;
     }
   }
@@ -2270,7 +2270,7 @@ function renderLobbyPanel() {
   dom.optSeatsLocked.checked = Boolean(app.state.rules.seatsLocked);
   if (dom.rowEnableBots) dom.rowEnableBots.hidden = !(app.mode === 'f4t' && isHost);
   if (dom.optEnableBots) dom.optEnableBots.checked = botsOn;
-  dom.optTurnTimer.value = String(app.state.rules.turnTimerSec ?? 20);
+  dom.optTurnTimer.value = String(app.state.rules.turnTimerSec ?? 10);
   updateRulesSummaryPill();
 
   const waitingGuests = isHost ? getUnseatedParticipants() : [];
