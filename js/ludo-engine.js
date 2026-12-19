@@ -198,6 +198,7 @@ export const DEFAULT_RULES = {
   firstWinnerEnds: false,
   teamMode: false,
   seatsLocked: false,
+  allowBots: false,
 };
 
 export const TEAM_PARTNER = {

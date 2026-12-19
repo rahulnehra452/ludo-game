@@ -366,23 +366,24 @@ test('Free4Talk 2-3 player lobby removes default bots while preserving manual an
     return null;
   };
 
-  // 1. Solo host starts with 1 human (ruby) + 1 default bot (saffron).
+  // 1. Solo host starts with 1 human (ruby) + 3 empty corners (zero default bots, zero Bot dropdown options).
   win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'ME', data: { id: 'host-1', role: ROLE.OWNER } } });
   win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'PARTICIPANT_LIST', data: [{ id: 'host-1', role: ROLE.OWNER }] } });
   win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'READY' } });
+  assert.equal(globalThis.document.getElementById('seat-select-ruby').value, 'p:host-1');
+  const saffronSelectDefault = globalThis.document.getElementById('seat-select-saffron');
+  assert.equal(saffronSelectDefault.value, 'empty', 'Solo host must NOT auto-assign a bot by default');
+  assert.ok(!globalThis.document.getElementById('lobby-note').textContent.toLowerCase().includes('bot'));
+  assert.ok(!saffronSelectDefault.options.some((o) => o.value === 'bot'), 'Bot option must be hidden unless enabled');
+  assert.equal(globalThis.document.getElementById('btn-start').disabled, true);
 
-  // 2. When a 2nd player enters the room, the default bot is removed automatically.
-  win.emitMessage({
-    source: parentWin,
-    origin: 'http://localhost:8080',
-    data: { cmd: 'PARTICIPANT_LIST', data: [{ id: 'host-1', role: ROLE.OWNER }, { id: 'guest-2', role: ROLE.GUEST }] },
-  });
-  let synced = latestSyncState();
-  assert.ok(synced, 'Host should broadcast STATE_SYNC when 2nd participant arrives');
-  assert.equal(synced.seats.ruby.type, 'human');
-  assert.equal(synced.seats.saffron.type, 'empty', 'Default saffron bot must be removed for 2 players');
+  // Clicking 3P solo without enabling bots still keeps unfilled seats empty (no bots injected).
+  countRow.dispatchEvent('click', { target: { closest: () => countBtns[1] } });
+  assert.equal(globalThis.document.getElementById('seat-select-emerald').value, 'empty');
+  assert.equal(globalThis.document.getElementById('seat-select-saffron').value, 'empty');
 
-  // 3. 2nd and 3rd players sit -> no bots at all.
+  // 2. When 2nd and 3rd players join and sit -> only human seats, no bots.
+  let synced = null;
   win.emitMessage({
     source: parentWin,
     origin: 'http://localhost:8080',
@@ -396,25 +397,32 @@ test('Free4Talk 2-3 player lobby removes default bots while preserving manual an
   assert.equal(synced.seats.sapphire.type, 'human');
   assert.equal(synced.seats.saffron.type, 'empty');
 
-  // 4. Clicking 3 Players or 2 Players preset with multiple players does not inject bots.
+  // 3. Clicking 3 Players or leave seat keeps 3rd seat empty (no bots).
   countRow.dispatchEvent('click', { target: { closest: () => countBtns[1] } }); // 3 Players
   synced = latestSyncState();
-  assert.equal(synced.seats.ruby.type, 'human');
-  assert.equal(synced.seats.emerald.type, 'human');
   assert.equal(synced.seats.saffron.type, 'human');
   assert.equal(synced.seats.sapphire.type, 'empty');
 
   win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'MESSAGE', from: 'guest-3', data: { type: 'LEAVE_SEAT', color: 'saffron' } } });
-  countRow.dispatchEvent('click', { target: { closest: () => countBtns[1] } }); // 3 Players with 2 seated humans + 3 room participants
+  countRow.dispatchEvent('click', { target: { closest: () => countBtns[1] } });
   synced = latestSyncState();
   assert.equal(synced.seats.saffron.type, 'empty', '3 Players preset must keep 3rd seat open instead of adding a bot');
 
-  // 5. Manually choosing a bot in the seat dropdown keeps it even when players are present.
-  const saffronSelect = globalThis.document.getElementById('seat-select-saffron');
-  saffronSelect.value = 'bot';
-  saffronSelect.dispatchEvent('change');
+  // 4. Enabling bots reveals the Bot option in dropdowns and lets host assign a bot; unchecking removes it.
+  const optEnableBots = globalThis.document.getElementById('opt-enable-bots');
+  optEnableBots.checked = true;
+  optEnableBots.dispatchEvent('change');
+  const saffronSelectBotsOn = globalThis.document.getElementById('seat-select-saffron');
+  assert.ok(saffronSelectBotsOn.options.some((o) => o.value === 'bot'), 'Bot option appears once enabled');
+  saffronSelectBotsOn.value = 'bot';
+  saffronSelectBotsOn.dispatchEvent('change');
   synced = latestSyncState();
-  assert.equal(synced.seats.saffron.type, 'bot', 'Manually added bot must be preserved');
+  assert.equal(synced.seats.saffron.type, 'bot', 'Manually added bot must be preserved when bots enabled');
+
+  optEnableBots.checked = false;
+  optEnableBots.dispatchEvent('change');
+  synced = latestSyncState();
+  assert.equal(synced.seats.saffron.type, 'empty', 'Disabling bots must clear bot seats back to empty');
 });
 
 test('Board renderer corner HUD, tap-to-roll button, and stacked token badges', () => {
@@ -592,9 +600,15 @@ test('Quick Start, Seat Guests, and format preset pills reduce start friction', 
   assert.equal(synced.seats.ruby.ownerId, 'host-a');
   assert.equal(synced.seats.saffron.ownerId, 'guest-b');
 
-  // Leaving guest seat leaves only 1 seat active, yet Start Match still auto-fills a bot and starts cleanly.
+  // Leaving guest seat leaves only 1 seat active: Start Match is disabled while bots are hidden; enabling bots allows Start vs Bot.
   win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'MESSAGE', from: 'guest-b', data: { type: 'LEAVE_SEAT', color: 'saffron' } } });
   const btnStart = globalThis.document.getElementById('btn-start');
+  assert.equal(btnStart.disabled, true);
+  assert.ok(!btnStart.textContent.toLowerCase().includes('bot'));
+
+  const optEnableBots = globalThis.document.getElementById('opt-enable-bots');
+  optEnableBots.checked = true;
+  optEnableBots.dispatchEvent('change');
   assert.equal(btnStart.disabled, false);
   btnStart.dispatchEvent('click');
   synced = latestSyncState();
@@ -707,14 +721,26 @@ test('Host can reclaim own seat from bot and deferred guest roll executes after 
   });
   win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'READY' } });
 
-  // Seat guest in saffron and start match.
+  // Seat guest in saffron: by default (bots disabled), "To Bot" is hidden in player list.
   globalThis.document.getElementById('btn-seat-room').dispatchEvent('click');
   globalThis.document.getElementById('btn-start').dispatchEvent('click');
   let synced = latestSyncState();
   assert.equal(synced.phase, 'playing');
 
-  // Host clicks "To Bot" on Ruby, then must be offered "Reclaim" and be able to reclaim Ruby.
   const playerList = globalThis.document.getElementById('player-list');
+  const rubyLiDefault = playerList.children.find((li) => li.dataset.color === 'ruby');
+  assert.equal(rubyLiDefault.children.some((c) => c.tagName === 'BUTTON' && c.textContent === 'To Bot'), false);
+
+  // Return to lobby, enable bots, restart -> now Host sees "To Bot" and can reclaim.
+  globalThis.document.getElementById('btn-confirm-lobby-yes').dispatchEvent('click');
+  const optEnableBots = globalThis.document.getElementById('opt-enable-bots');
+  optEnableBots.checked = true;
+  optEnableBots.dispatchEvent('change');
+  globalThis.document.getElementById('btn-start').dispatchEvent('click');
+  synced = latestSyncState();
+  assert.equal(synced.phase, 'playing');
+
+  // Host clicks "To Bot" on Ruby, then must be offered "Reclaim" and be able to reclaim Ruby.
   const rubyLi = playerList.children.find((li) => li.dataset.color === 'ruby');
   const toBotBtn = rubyLi.children.find((c) => c.tagName === 'BUTTON' && c.textContent === 'To Bot');
   assert.ok(toBotBtn, 'Host should see To Bot button on own seat');

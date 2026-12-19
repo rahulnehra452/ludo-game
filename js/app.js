@@ -205,6 +205,8 @@ const dom = {
   optBlockade: document.getElementById('opt-blockade'),
   rowSeatsLocked: document.getElementById('row-seats-locked'),
   optSeatsLocked: document.getElementById('opt-seats-locked'),
+  rowEnableBots: document.getElementById('row-enable-bots'),
+  optEnableBots: document.getElementById('opt-enable-bots'),
   optTurnTimer: document.getElementById('opt-turn-timer'),
   lobbyError: document.getElementById('lobby-error'),
   lobbyStats: document.getElementById('lobby-stats'),
@@ -248,6 +250,15 @@ const dom = {
   liveAnnouncer: document.getElementById('live-announcer'),
 };
 
+function createCleanUiLobbyState() {
+  const s = createLobbyState('local-owner');
+  s.seats.saffron.type = 'empty';
+  s.seats.saffron.ownerId = null;
+  s.seats.saffron.label = '';
+  s.rules.allowBots = false;
+  return s;
+}
+
 const sound = createSoundEngine();
 
 const app = {
@@ -256,7 +267,7 @@ const app = {
   participants: [],
   displayMode: DISPLAY_MODE.NORMAL,
   ownerMissing: false,
-  state: createLobbyState('local-owner'),
+  state: createCleanUiLobbyState(),
   moveHistory: [],
   botTimer: null,
   autoMoveTimer: null,
@@ -277,6 +288,7 @@ const app = {
   rotationOffset: 0,
   localMatchType: 'pass',
   localLobbyStep: 'mode', // 'mode' | 'setup'
+  botsEnabled: false,
   autoDefaultBotColor: null,
   undoStack: [],
   consecutiveTimeouts: {},
@@ -348,12 +360,20 @@ function loadSavedRules() {
     blockadeEnabled: Boolean(saved.blockadeEnabled),
     turnTimerSec: [0, 15, 20, 30].includes(Number(saved.turnTimerSec)) ? Number(saved.turnTimerSec) : DEFAULT_RULES.turnTimerSec,
     seatsLocked: false,
+    allowBots: false,
   };
+}
+
+function isBotsEnabled() {
+  if (app.mode === 'local') {
+    return app.localMatchType === 'bots' && Boolean(app.botsEnabled);
+  }
+  return Boolean(app.botsEnabled || app.state.rules?.allowBots);
 }
 
 function saveRulesToStorage() {
   if (!isAuthority()) return;
-  const { seatsLocked: _ignored, ...persistable } = app.state.rules;
+  const { seatsLocked: _ignoredLocked, allowBots: _ignoredBots, ...persistable } = app.state.rules;
   writeJsonStorage(STORAGE_RULES, persistable);
 }
 
@@ -562,6 +582,7 @@ function updateTurnTimerBar() {
     app.consecutiveTimeouts[color] = (app.consecutiveTimeouts[color] || 0) + 1;
     if (
       app.mode === 'f4t' &&
+      isBotsEnabled() &&
       seat?.type === 'human' &&
       seat.ownerId &&
       seat.ownerId !== app.me.id &&
@@ -954,19 +975,15 @@ const bridge = createFree4TalkBridge({
       showNotice('');
     }
     if (me.role === ROLE.OWNER && app.state.seats.ruby.ownerId === 'local-owner') {
+      app.botsEnabled = false;
       applySavedRulesToLobby(app.state);
+      app.state.rules.allowBots = false;
       app.state.seats.ruby.ownerId = me.id;
       app.state.seats.ruby.type = 'human';
-      if (app.participants.length >= 2) {
-        app.state.seats.saffron.type = 'empty';
-        app.state.seats.saffron.ownerId = null;
-        app.autoDefaultBotColor = null;
-      } else {
-        // Default to 1 human + 1 bot so a solo room owner can immediately test or wait for friends.
-        app.state.seats.saffron.type = 'bot';
-        app.state.seats.saffron.ownerId = null;
-        app.autoDefaultBotColor = 'saffron';
-      }
+      app.state.seats.saffron.type = 'empty';
+      app.state.seats.saffron.ownerId = null;
+      app.state.seats.saffron.label = '';
+      app.autoDefaultBotColor = null;
       app.state.seq += 1;
     } else if (me.role === ROLE.GUEST && !app.syncedFromOwner) {
       // Clear local preview seat IDs so guests see waiting state until OWNER sync arrives.
@@ -1111,7 +1128,8 @@ const bridge = createFree4TalkBridge({
     app.me = { id: 'local-owner', role: ROLE.OWNER };
     app.localMatchType = 'pass';
     app.localLobbyStep = 'mode';
-    app.state = applySavedRulesToLobby(createLobbyState('local-owner'));
+    app.botsEnabled = false;
+    app.state = applySavedRulesToLobby(createCleanUiLobbyState());
     app.state.seats.saffron.type = 'human';
     app.state.seats.saffron.ownerId = 'local-owner';
     app.autoDefaultBotColor = null;
@@ -1137,7 +1155,8 @@ function switchToLocalPractice() {
   app.me = { id: 'local-owner', role: ROLE.OWNER };
   app.localMatchType = 'pass';
   app.localLobbyStep = 'mode';
-  app.state = applySavedRulesToLobby(createLobbyState('local-owner'));
+  app.botsEnabled = false;
+  app.state = applySavedRulesToLobby(createCleanUiLobbyState());
   app.state.seats.saffron.type = 'human';
   app.state.seats.saffron.ownerId = 'local-owner';
   app.autoDefaultBotColor = null;
@@ -1161,7 +1180,7 @@ function updateConnectionLabel() {
   if (app.mode === 'connecting') {
     dom.connStatus.textContent = 'Connecting to Free4Talk...';
   } else if (app.mode === 'local') {
-    dom.connStatus.textContent = 'Local preview (pass and play or bots)';
+    dom.connStatus.textContent = isBotsEnabled() ? 'Practice vs Computer (local)' : 'Pass & play on this device';
   } else if (app.me.role === ROLE.OWNER) {
     dom.connStatus.textContent = 'Free4Talk room (host)';
   } else {
@@ -1246,7 +1265,7 @@ function handleOwnerMessage(from, msg) {
     return;
   }
 
-  if (msg.type === 'HAND_TO_BOT' && app.state.phase === 'playing') {
+  if (msg.type === 'HAND_TO_BOT' && app.state.phase === 'playing' && isBotsEnabled()) {
     const color = msg.color;
     if (!COLORS.includes(color)) return;
     const seat = app.state.seats[color];
@@ -2042,9 +2061,10 @@ function applyPlayerCountPreset(count) {
     }
 
     const hasMultiplePlayers = app.participants.length >= 2 || humans.length >= 2;
+    const botsOn = isBotsEnabled();
     const fillUnfilledWithBot =
-      !hasMultiplePlayers || (count === 4 && app.state.rules.teamMode && app.participants.length < 4);
-    app.autoDefaultBotColor = !hasMultiplePlayers && count === 2 ? 'saffron' : null;
+      botsOn && (!hasMultiplePlayers || (count === 4 && app.state.rules.teamMode && app.participants.length < 4));
+    app.autoDefaultBotColor = botsOn && !hasMultiplePlayers && count === 2 ? 'saffron' : null;
 
     for (const color of COLORS) {
       const seat = app.state.seats[color];
@@ -2165,7 +2185,10 @@ function renderLobbyPanel() {
   }
   if (app.mode === 'local') {
     const hasBot = COLORS.some((c) => app.state.seats[c].type === 'bot');
-    if (hasBot) app.localMatchType = 'bots';
+    if (hasBot) {
+      app.localMatchType = 'bots';
+      app.botsEnabled = true;
+    }
   }
   dom.rulesFieldset.disabled = !isHost;
   dom.optDiceMode.value = app.state.rules.diceMode || 'bag';
@@ -2178,8 +2201,11 @@ function renderLobbyPanel() {
   dom.optFirstWinner.checked = Boolean(app.state.rules.firstWinnerEnds);
   dom.optCharge.checked = Boolean(app.state.rules.chargeEnabled);
   dom.optBlockade.checked = Boolean(app.state.rules.blockadeEnabled);
+  const botsOn = isBotsEnabled();
   dom.rowSeatsLocked.hidden = app.mode !== 'f4t';
   dom.optSeatsLocked.checked = Boolean(app.state.rules.seatsLocked);
+  if (dom.rowEnableBots) dom.rowEnableBots.hidden = !(app.mode === 'f4t' && isHost);
+  if (dom.optEnableBots) dom.optEnableBots.checked = botsOn;
   dom.optTurnTimer.value = String(app.state.rules.turnTimerSec ?? 20);
   updateRulesSummaryPill();
 
@@ -2206,11 +2232,13 @@ function renderLobbyPanel() {
   } else if (isHost) {
     dom.lobbyNote.hidden = false;
     dom.lobbyNote.textContent =
-      app.participants.length <= 1
-        ? 'Solo in room right now — start vs a bot or wait for friends.'
-        : waitingGuests.length > 0
-          ? `${waitingGuests.length} room member${waitingGuests.length === 1 ? ' is' : 's are'} unseated. Tap Seat Guests or let them sit.`
-          : 'Everyone is seated. Hit Start Match whenever you like.';
+      waitingGuests.length > 0
+        ? `${waitingGuests.length} room member${waitingGuests.length === 1 ? ' is' : 's are'} unseated. Tap Seat Guests or let them sit.`
+        : activeCountNow >= 2
+          ? 'Everyone is seated. Hit Start Match whenever you like.'
+          : botsOn
+            ? 'Waiting for friends, or choose Bot in any corner to start solo.'
+            : 'Waiting for friends in the room to sit at a corner.';
   } else {
     dom.lobbyNote.hidden = false;
     dom.lobbyNote.textContent = app.state.rules.seatsLocked
@@ -2231,7 +2259,7 @@ function renderLobbyPanel() {
   for (const color of COLORS) {
     const meta = COLOR_META[color];
     const seat = app.state.seats[color];
-    const identityKey = `${isHost ? 1 : 0}:${seat.type}:${seat.ownerId || ''}:${seat.botStyle || ''}:${seatsLocked ? 1 : 0}:${app.mode}:${app.localMatchType}:${app.theme}:${mySeatColor || ''}:${participantsKey}`;
+    const identityKey = `${isHost ? 1 : 0}:${seat.type}:${seat.ownerId || ''}:${seat.botStyle || ''}:${seatsLocked ? 1 : 0}:${botsOn ? 1 : 0}:${app.mode}:${app.localMatchType}:${app.theme}:${mySeatColor || ''}:${participantsKey}`;
     const prevRow = existingRows.get(color);
     if (prevRow && prevRow.dataset.identity === identityKey) {
       continue;
@@ -2336,7 +2364,9 @@ function renderLobbyPanel() {
       select.setAttribute('aria-label', `${meta.name} seat assignment`);
 
       select.add(new Option('Empty', 'empty'));
-      select.add(new Option('Bot', 'bot'));
+      if (botsOn || seat.type === 'bot') {
+        select.add(new Option('Bot', 'bot'));
+      }
 
       let guestNum = 0;
       let hasMe = false;
@@ -2430,12 +2460,19 @@ function renderLobbyPanel() {
 
   const activeCount = activeSeatColors(app.state).length;
   const botCount = COLORS.filter((c) => app.state.seats[c].type === 'bot').length;
-  const isLocalPass = app.mode === 'local' && app.localMatchType !== 'bots';
+  const isLocalPass = app.mode === 'local' && !botsOn;
+  const minNeeded = app.state.rules?.teamMode ? 4 : 2;
   dom.btnStart.hidden = !isHost;
-  dom.btnStart.disabled = isLocalPass && activeCount < 2;
+  dom.btnStart.disabled = !botsOn && activeCount < minNeeded;
   if (isHost) {
     if (isLocalPass) {
       dom.btnStart.textContent = activeCount < 2 ? 'Enable at least 2 seats' : `Start Match (${activeCount}P)`;
+    } else if (!botsOn) {
+      if (activeCount < minNeeded) {
+        dom.btnStart.textContent = app.state.rules?.teamMode ? 'Need 4 players for 2v2' : 'Waiting for players (2+)';
+      } else {
+        dom.btnStart.textContent = `Start Match (${activeCount}P)`;
+      }
     } else if (activeCount < 2) {
       dom.btnStart.textContent = activeCount === 0 ? 'Quick Start (1v1 Bot)' : 'Start vs Bot';
     } else if (app.state.rules.teamMode && activeCount < 4) {
@@ -2671,11 +2708,12 @@ function renderPlayersList() {
       seat.type === 'human' &&
       Boolean(seat.ownerId) &&
       !presentIds.has(seat.ownerId);
-    const showBotBtn = isOffline && isAuthority();
+    const showBotBtn = isOffline && isAuthority() && isBotsEnabled();
     const showHandToBot =
       app.mode === 'f4t' &&
       app.state.phase === 'playing' &&
       !showBotBtn &&
+      isBotsEnabled() &&
       seat.type === 'human' &&
       seat.ownerId === app.me.id;
     const canReclaim =
@@ -3322,7 +3360,16 @@ function performReturnToLobby() {
     app.state.seats[color].replacedOwnerId = null;
   }
   app.state = resetToLobby(app.state);
-  if (clearDefaultBotIfMultiPlayer()) {
+  if (!isBotsEnabled()) {
+    for (const color of COLORS) {
+      if (app.state.seats[color].type === 'bot') {
+        app.state.seats[color].type = 'empty';
+        app.state.seats[color].ownerId = null;
+        app.state.seats[color].label = '';
+      }
+    }
+    app.autoDefaultBotColor = null;
+  } else if (clearDefaultBotIfMultiPlayer()) {
     app.state.seq += 1;
   }
   app.moveHistory = [];
@@ -3373,16 +3420,22 @@ dom.btnSeatRoom?.addEventListener('click', () => {
 
 dom.btnChoosePass?.addEventListener('click', () => {
   if (app.mode !== 'local') return;
+  app.botsEnabled = false;
   app.localMatchType = 'pass';
   app.localLobbyStep = 'setup';
+  app.state.rules.allowBots = false;
+  updateConnectionLabel();
   const count = Math.max(2, Math.min(4, activeSeatColors(app.state).length || 2));
   applyPlayerCountPreset(count);
 });
 
 dom.btnChooseBots?.addEventListener('click', () => {
   if (app.mode !== 'local') return;
+  app.botsEnabled = true;
   app.localMatchType = 'bots';
   app.localLobbyStep = 'setup';
+  app.state.rules.allowBots = true;
+  updateConnectionLabel();
   const count = Math.max(2, Math.min(4, activeSeatColors(app.state).length || 2));
   applyPlayerCountPreset(count);
 });
@@ -3403,8 +3456,8 @@ dom.btnStart.addEventListener('click', () => {
   }
 
   let active = activeSeatColors(app.state);
-  const isLocalPass = app.mode === 'local' && app.localMatchType !== 'bots';
-  if (!isLocalPass && app.state.rules?.teamMode && active.length < 4) {
+  const botsOn = isBotsEnabled();
+  if (botsOn && app.state.rules?.teamMode && active.length < 4) {
     for (const color of COLORS) {
       if (app.state.seats[color].type === 'empty') {
         app.state.seats[color].type = 'bot';
@@ -3412,7 +3465,7 @@ dom.btnStart.addEventListener('click', () => {
       }
     }
     active = activeSeatColors(app.state);
-  } else if (!isLocalPass && active.length < 2) {
+  } else if (botsOn && active.length < 2) {
     if (active.length === 0) {
       app.state.seats.ruby.type = 'human';
       app.state.seats.ruby.ownerId = app.mode === 'f4t' ? app.me.id : 'local-owner';
@@ -3554,6 +3607,28 @@ dom.optSeatsLocked.addEventListener('change', () => {
   broadcastState();
 });
 
+dom.optEnableBots?.addEventListener('change', () => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  const enabled = Boolean(dom.optEnableBots.checked);
+  app.botsEnabled = enabled;
+  app.state.rules.allowBots = enabled;
+  if (!enabled) {
+    app.autoDefaultBotColor = null;
+    for (const color of COLORS) {
+      if (app.state.seats[color].type === 'bot') {
+        app.state.seats[color].type = 'empty';
+        app.state.seats[color].ownerId = null;
+        app.state.seats[color].label = '';
+        app.state.seats[color].ready = false;
+        app.state.seats[color].replacedOwnerId = null;
+      }
+    }
+  }
+  app.state.seq += 1;
+  broadcastState();
+  renderAll();
+});
+
 dom.optTurnTimer.addEventListener('change', () => {
   if (!isAuthority() || app.state.phase !== 'lobby') return;
   app.state.rules.turnTimerSec = Number(dom.optTurnTimer.value) || 0;
@@ -3598,6 +3673,8 @@ dom.localPresets.addEventListener('click', (event) => {
   const mode = btn.dataset.localMode;
   if (mode !== 'bots' && mode !== 'pass') return;
   app.localMatchType = mode;
+  app.botsEnabled = mode === 'bots';
+  app.state.rules.allowBots = mode === 'bots';
   const currentCount = Math.max(2, Math.min(4, activeSeatColors(app.state).length || 2));
   applyPlayerCountPreset(currentCount);
 });
