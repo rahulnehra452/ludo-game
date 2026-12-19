@@ -27,10 +27,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220t';
-import { createBoardRenderer } from './ui-board.js?v=20261220t';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220t';
-import { createSoundEngine } from './sound.js?v=20261220t';
+} from './ludo-engine.js?v=20261220u';
+import { createBoardRenderer } from './ui-board.js?v=20261220u';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220u';
+import { createSoundEngine } from './sound.js?v=20261220u';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -69,6 +69,22 @@ function renderDieSvg(value) {
     .map(([cx, cy]) => `<circle cx="${cx}" cy="${cy}" r="9.5" fill="#16202E"/>`)
     .join('');
   return `<svg viewBox="0 0 100 100" aria-hidden="true">${pips}</svg>`;
+}
+
+const DIE_FACE_ANGLES = {
+  1: [0, 0],
+  2: [0, -90],
+  3: [-90, 0],
+  4: [90, 0],
+  5: [0, 90],
+  6: [0, 180],
+};
+
+function renderDieCubeHtml() {
+  const faces = [1, 2, 3, 4, 5, 6]
+    .map((v) => `<div class="die-cube-face die-cube-face--${v}">${renderDieSvg(v)}</div>`)
+    .join('');
+  return `<div class="die-cube">${faces}</div>`;
 }
 
 function renderShapeSvg(shape) {
@@ -1937,40 +1953,48 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
 
   app.rollingAnim = true;
   dom.btnRoll.disabled = true;
-  dom.dieFace.classList.remove('is-six', 'is-miss', 'is-land', 'is-flip-a', 'is-flip-b');
+  dom.dieFace.classList.remove('is-six', 'is-miss', 'is-land', 'is-flip-a', 'is-flip-b', 'is-cube-active');
   dom.dieFace.classList.add('is-rolling');
   if (!quickFinish) {
     sound.playDiceShake(suspense);
   }
 
   dom.turnStatus.textContent = 'Rolling…';
+  dom.rollPrimary.textContent = 'Rolling…';
+  dom.rollSecondary.textContent = '';
+
   if (!reduced) {
     const isTense = suspense === 'high' || suspense === 'clutch';
-    const intervals = quickFinish
-      ? (isTense ? [82, 108, 138, 174] : [80, 108, 142])
-      : (isTense ? [68, 76, 86, 98, 114, 134, 158, 186] : [64, 70, 78, 90, 106, 124, 146, 168]);
-    let lastFace = 0;
-    for (let i = 0; i < intervals.length; i += 1) {
-      const ms = intervals[i];
-      if (token !== app.diceRollToken) return false;
-      let face = Math.floor(Math.random() * 6) + 1;
-      if (face === lastFace) face = (face % 6) + 1;
-      lastFace = face;
-      app.displayDice = face;
-      dom.dieFace.innerHTML = renderDieSvg(face);
-      const flipCls = i % 2 === 0 ? 'is-flip-a' : 'is-flip-b';
-      dom.dieFace.classList.remove('is-flip-a', 'is-flip-b');
-      dom.dieFace.classList.add(flipCls);
-      dom.rollPrimary.textContent = 'Rolling…';
-      dom.rollSecondary.textContent = '';
-      await new Promise((r) => window.setTimeout(r, ms));
+    const spinMs = quickFinish ? (isTense ? 480 : 340) : (isTense ? 920 : 840);
+    dom.dieFace.style?.setProperty?.('--spin-dur', `${spinMs}ms`);
+    dom.dieFace.classList.add('is-cube-active');
+    dom.dieFace.innerHTML = renderDieCubeHtml();
+    const cube = dom.dieFace.querySelector?.('.die-cube');
+    if (cube?.style) {
+      const [baseX, baseY] = DIE_FACE_ANGLES[finalValue] || [0, 0];
+      const extraTurnsX = quickFinish ? 1 : 2 + (Math.random() < 0.45 ? 1 : 0);
+      const extraTurnsY = quickFinish ? 1 : 2 + (Math.random() < 0.45 ? 1 : 0);
+      const dirX = Math.random() < 0.5 ? 1 : -1;
+      const dirY = Math.random() < 0.5 ? 1 : -1;
+      const startX = -dirX * (18 + Math.round(Math.random() * 24));
+      const startY = -dirY * (18 + Math.round(Math.random() * 24));
+      cube.style.setProperty('--spin-dur', `${spinMs}ms`);
+      cube.style.transition = 'none';
+      cube.style.transform = `rotateX(${startX}deg) rotateY(${startY}deg)`;
+      void cube.offsetWidth;
+      cube.style.transition = `transform ${spinMs}ms cubic-bezier(0.16, 0.88, 0.24, 1)`;
+      cube.classList.add('is-hopping');
+      cube.style.transform = `rotateX(${baseX + dirX * extraTurnsX * 360}deg) rotateY(${baseY + dirY * extraTurnsY * 360}deg)`;
+      await new Promise((r) => window.setTimeout(r, spinMs));
+    } else {
+      await new Promise((r) => window.setTimeout(r, 120));
     }
   }
 
   if (token !== app.diceRollToken) return false;
 
   app.displayDice = finalValue;
-  dom.dieFace.classList.remove('is-rolling', 'is-flip-a', 'is-flip-b');
+  dom.dieFace.classList.remove('is-rolling', 'is-cube-active');
   dom.dieFace.innerHTML = renderDieSvg(finalValue);
   dom.turnStatus.textContent = `Rolled ${finalValue}`;
   sound.playDiceLand(finalValue, { suppressSixChime: outcomeType === 'triple_six' });
@@ -2677,7 +2701,9 @@ function renderTurnCard() {
   dom.turnHint.textContent = lastMessage;
 
   dom.btnRoll.className = `roll-btn roll-btn--${color}`;
-  dom.dieFace.innerHTML = renderDieSvg(app.rollingAnim ? app.displayDice : (app.state.dice || app.displayDice || 0));
+  if (!app.rollingAnim) {
+    dom.dieFace.innerHTML = renderDieSvg(app.state.dice || app.displayDice || 0);
+  }
   const canRoll =
     !isFinished && myTurn && app.state.turnPhase === 'roll' && !board.isAnimating() && !app.rollingAnim;
   dom.btnRoll.disabled = !canRoll;

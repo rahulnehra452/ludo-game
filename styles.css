@@ -747,8 +747,9 @@ input:disabled {
 .roll-btn--sapphire { --roll-bg: var(--sapphire-solid); --roll-border: var(--sapphire-deep); --roll-ink: var(--sapphire-on-solid); }
 
 .die-face {
-  width: 74px;
-  height: 74px;
+  --die-size: 74px;
+  width: var(--die-size);
+  height: var(--die-size);
   border-radius: 14px;
   background: #ffffff;
   border: 2.5px solid #252c36;
@@ -756,8 +757,64 @@ input:disabled {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  perspective: 320px;
   will-change: transform;
   box-shadow: inset 0 -3px 0 rgba(15, 23, 42, 0.08);
+}
+
+.die-face.is-cube-active {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.die-cube {
+  position: relative;
+  width: var(--die-size);
+  height: var(--die-size);
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.die-cube-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  background: linear-gradient(145deg, #ffffff 0%, #f1f5f9 100%);
+  border: 2.5px solid #252c36;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backface-visibility: hidden;
+  box-shadow: inset 0 -3px 6px rgba(15, 23, 42, 0.08);
+}
+
+.die-cube-face svg {
+  width: 78%;
+  height: 78%;
+  display: block;
+}
+
+.die-cube-face--1 { transform: rotateY(0deg) translateZ(calc(var(--die-size) / 2)); }
+.die-cube-face--2 { transform: rotateY(90deg) translateZ(calc(var(--die-size) / 2)); }
+.die-cube-face--3 { transform: rotateX(90deg) translateZ(calc(var(--die-size) / 2)); }
+.die-cube-face--4 { transform: rotateX(-90deg) translateZ(calc(var(--die-size) / 2)); }
+.die-cube-face--5 { transform: rotateY(-90deg) translateZ(calc(var(--die-size) / 2)); }
+.die-cube-face--6 { transform: rotateY(180deg) translateZ(calc(var(--die-size) / 2)); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .die-face.is-cube-active {
+    animation: die-cube-hop var(--spin-dur, 840ms) cubic-bezier(0.25, 0.85, 0.35, 1);
+  }
+}
+
+@keyframes die-cube-hop {
+  0% { transform: scale(1) translateY(0); }
+  22% { transform: scale(0.84) translateY(-10px); }
+  55% { transform: scale(0.92) translateY(-6px); }
+  88% { transform: scale(1.03) translateY(1px); }
+  100% { transform: scale(1) translateY(0); }
 }
 
 .die-face svg {
@@ -2589,6 +2646,7 @@ body.is-minimized .app-shell {
   }
 
   .die-face {
+    --die-size: 70px;
     width: 70px;
     height: 70px;
   }
