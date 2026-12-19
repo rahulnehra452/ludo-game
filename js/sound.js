@@ -25,6 +25,7 @@ export function createSoundEngine() {
   let volumeLevel = 0.85;
   let userMuted = false;
   let minimizedMuted = false;
+  let activeShake = null;
   const buffers = new Map();
   const loading = new Map();
 
@@ -83,13 +84,28 @@ export function createSoundEngine() {
     });
   };
 
-  const playClip = (key, { volume = 0.72, rate = 1, delay = 0 } = {}) => {
+  const stopActiveShake = () => {
+    if (!activeShake) return;
+    const { src, gain, audio } = activeShake;
+    activeShake = null;
+    try {
+      const now = audio?.currentTime ?? 0;
+      if (gain?.gain?.setTargetAtTime) {
+        gain.gain.setTargetAtTime(0.0001, now, 0.008);
+      } else if (gain?.gain) {
+        gain.gain.value = 0.0001;
+      }
+      src?.stop?.(now + 0.03);
+    } catch {}
+  };
+
+  const playClip = (key, { volume = 0.72, rate = 1, delay = 0, offset = 0 } = {}) => {
     const audio = ensureContext();
-    if (!audio) return false;
+    if (!audio) return null;
     const buf = buffers.get(key);
     if (!buf) {
       loadBuffer(key);
-      return false;
+      return null;
     }
     const src = audio.createBufferSource();
     src.buffer = buf;
@@ -98,8 +114,11 @@ export function createSoundEngine() {
     gain.gain.value = volume;
     src.connect(gain);
     gain.connect(masterGain || audio.destination);
-    src.start(audio.currentTime + delay);
-    return true;
+    const safeOffset = offset > 0 && typeof buf.duration === 'number'
+      ? Math.min(offset, Math.max(0, buf.duration - 0.05))
+      : 0;
+    src.start(audio.currentTime + delay, safeOffset);
+    return { src, gain, audio };
   };
 
   const tone = (freq, startOffset, duration, type = 'triangle', peak = 0.08, endFreq = null) => {
@@ -170,35 +189,42 @@ export function createSoundEngine() {
     playDiceShake(suspense = 'normal') {
       if (isEffectivelyMuted()) return;
       preloadAll();
-      const played = playClip(pickAlt('diceShake1', 'diceShake2'), {
-        volume: suspense === 'clutch' ? 0.78 : 0.68,
-        // Match ~1.43s clip duration to the ~870-935ms die tumble so land clicks right as the rattle ends
-        rate: suspense === 'clutch' ? 1.38 : 1.52 + Math.random() * 0.08,
+      stopActiveShake();
+      const key = pickAlt('diceShake1', 'diceShake2');
+      // Trim measured dead leading silence so the rattle begins on the exact frame of the first flip
+      const startOffset = key === 'diceShake1' ? 0.28 : 0.23;
+      const played = playClip(key, {
+        volume: suspense === 'clutch' ? 0.8 : 0.7,
+        rate: suspense === 'clutch' ? 1.0 : 1.08 + Math.random() * 0.06,
+        offset: startOffset,
       });
-      if (!played) {
-        [0, 0.06, 0.13, 0.21, 0.3].forEach((offset, idx) => {
-          tone(210 + idx * 35 + Math.random() * 50, offset, 0.045, 'square', 0.028, 120);
+      if (played) {
+        activeShake = played;
+      } else {
+        [0, 0.07, 0.15, 0.24, 0.35, 0.48, 0.62, 0.76].forEach((offset, idx) => {
+          tone(215 + idx * 24 + Math.random() * 40, offset, 0.042, 'square', 0.028, 125);
         });
       }
       if (suspense === 'high' || suspense === 'clutch') {
         const startFreq = suspense === 'clutch' ? 220 : 196;
         const endFreq = suspense === 'clutch' ? 440 : 311;
-        const dur = suspense === 'clutch' ? 0.56 : 0.42;
-        tone(startFreq, 0.06, dur, 'sine', suspense === 'clutch' ? 0.048 : 0.032, endFreq);
+        const dur = suspense === 'clutch' ? 0.72 : 0.56;
+        tone(startFreq, 0.04, dur, 'sine', suspense === 'clutch' ? 0.046 : 0.03, endFreq);
       }
     },
 
     playDiceLand(value, { suppressSixChime = false } = {}) {
       if (isEffectivelyMuted()) return;
+      stopActiveShake();
       const played = playClip('diceThrow1', {
-        volume: 0.78,
+        volume: 0.84,
         rate: 0.96 + Math.random() * 0.08,
       });
       if (!played) {
         tone(340, 0, 0.08, 'triangle', 0.075, 165);
       }
       if (value === 6 && !suppressSixChime) {
-        const chime = playClip('sixChime', { volume: 0.55, delay: 0.07 });
+        const chime = playClip('sixChime', { volume: 0.55, delay: 0.06 });
         if (!chime) {
           tone(587.33, 0.06, 0.12, 'triangle', 0.07);
           tone(783.99, 0.14, 0.18, 'triangle', 0.075);

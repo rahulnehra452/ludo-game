@@ -27,10 +27,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220n';
-import { createBoardRenderer } from './ui-board.js?v=20261220n';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220n';
-import { createSoundEngine } from './sound.js?v=20261220n';
+} from './ludo-engine.js?v=20261220o';
+import { createBoardRenderer } from './ui-board.js?v=20261220o';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220o';
+import { createSoundEngine } from './sound.js?v=20261220o';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -1896,7 +1896,7 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
 
   app.rollingAnim = true;
   dom.btnRoll.disabled = true;
-  dom.dieFace.classList.remove('is-six', 'is-miss');
+  dom.dieFace.classList.remove('is-six', 'is-miss', 'is-land', 'is-flip-a', 'is-flip-b');
   dom.dieFace.classList.add('is-rolling');
   if (!quickFinish) {
     sound.playDiceShake(suspense);
@@ -1906,16 +1906,20 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
   if (!reduced) {
     const isTense = suspense === 'high' || suspense === 'clutch';
     const intervals = quickFinish
-      ? (isTense ? [90, 115, 145, 175] : [85, 110, 140])
-      : (isTense ? [70, 78, 88, 102, 118, 136, 158, 185] : [65, 72, 82, 95, 110, 128, 148, 170]);
+      ? (isTense ? [82, 108, 138, 174] : [80, 108, 142])
+      : (isTense ? [68, 76, 86, 98, 114, 134, 158, 186] : [64, 70, 78, 90, 106, 124, 146, 168]);
     let lastFace = 0;
-    for (const ms of intervals) {
+    for (let i = 0; i < intervals.length; i += 1) {
+      const ms = intervals[i];
       if (token !== app.diceRollToken) return false;
       let face = Math.floor(Math.random() * 6) + 1;
       if (face === lastFace) face = (face % 6) + 1;
       lastFace = face;
       app.displayDice = face;
       dom.dieFace.innerHTML = renderDieSvg(face);
+      const flipCls = i % 2 === 0 ? 'is-flip-a' : 'is-flip-b';
+      dom.dieFace.classList.remove('is-flip-a', 'is-flip-b');
+      dom.dieFace.classList.add(flipCls);
       dom.rollPrimary.textContent = 'Rolling…';
       dom.rollSecondary.textContent = '';
       await new Promise((r) => window.setTimeout(r, ms));
@@ -1925,7 +1929,7 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
   if (token !== app.diceRollToken) return false;
 
   app.displayDice = finalValue;
-  dom.dieFace.classList.remove('is-rolling');
+  dom.dieFace.classList.remove('is-rolling', 'is-flip-a', 'is-flip-b');
   dom.dieFace.innerHTML = renderDieSvg(finalValue);
   dom.turnStatus.textContent = `Rolled ${finalValue}`;
   sound.playDiceLand(finalValue, { suppressSixChime: outcomeType === 'triple_six' });
@@ -1950,11 +1954,13 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
     board.showCallout(isDoubleSix ? 'Double 6! Roll again' : '6! Roll again', 'six');
     await new Promise((r) => window.setTimeout(r, reduced ? 90 : isDoubleSix ? 260 : 180));
   } else if (nearMiss) {
+    dom.dieFace.classList.add('is-land');
     sound.playNearMiss();
     board.showCallout(nearMiss.kind === 'match_point' ? 'Missed win by 1!' : 'Missed capture by 1!', 'miss');
     await new Promise((r) => window.setTimeout(r, reduced ? 90 : 240));
   } else {
-    await new Promise((r) => window.setTimeout(r, reduced ? 40 : 95));
+    dom.dieFace.classList.add('is-land');
+    await new Promise((r) => window.setTimeout(r, reduced ? 40 : 190));
   }
 
   if (token !== app.diceRollToken) {
@@ -1963,7 +1969,7 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
   app.rollingAnim = false;
   window.setTimeout(() => {
     if (token === app.diceRollToken) {
-      dom.dieFace.classList.remove('is-six', 'is-miss');
+      dom.dieFace.classList.remove('is-six', 'is-miss', 'is-land');
     }
   }, 420);
   return true;
