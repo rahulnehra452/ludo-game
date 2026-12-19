@@ -165,6 +165,8 @@ const dom = {
   reactionsRow: document.getElementById('reactions-row'),
   lobbyPanel: document.getElementById('lobby-panel'),
   lobbyNote: document.getElementById('lobby-note'),
+  playerCountGroup: document.getElementById('player-count-group'),
+  playerCountRow: document.getElementById('player-count-row'),
   localPresets: document.getElementById('local-presets'),
   lobbySeats: document.getElementById('lobby-seats'),
   rulesFieldset: document.getElementById('rules-fieldset'),
@@ -233,6 +235,7 @@ const app = {
   lastNoticeAction: null,
   theme: 'light',
   boardRotation: 0,
+  localMatchType: 'bots',
   undoStack: [],
   consecutiveTimeouts: {},
   stats: { games: 0, wins: 0, captures: 0 },
@@ -1681,9 +1684,109 @@ function scheduleAutomation() {
   startTurnTimer();
 }
 
+function applyPlayerCountPreset(count) {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  const targetsByCount = {
+    2: ['ruby', 'saffron'],
+    3: ['ruby', 'emerald', 'saffron'],
+    4: ['ruby', 'emerald', 'saffron', 'sapphire'],
+  };
+  const targets = targetsByCount[count] || targetsByCount[2];
+  const targetSet = new Set(targets);
+
+  if (count < 4 && app.state.rules.teamMode) {
+    app.state.rules.teamMode = false;
+    saveRulesToStorage();
+  }
+
+  if (app.mode === 'local') {
+    for (const color of COLORS) {
+      const seat = app.state.seats[color];
+      seat.ready = false;
+      seat.replacedOwnerId = null;
+      if (!targetSet.has(color)) {
+        seat.type = 'empty';
+        seat.ownerId = null;
+      } else if (color === 'ruby' || app.localMatchType === 'pass') {
+        seat.type = 'human';
+        seat.ownerId = 'local-owner';
+      } else {
+        seat.type = 'bot';
+        seat.ownerId = null;
+      }
+    }
+  } else {
+    // Preserve seated humans (host first, then guests) across active corners.
+    const humans = [];
+    for (const color of COLORS) {
+      const seat = app.state.seats[color];
+      if (seat.type === 'human' && seat.ownerId) {
+        humans.push({ color, ownerId: seat.ownerId, ready: Boolean(seat.ready) });
+      }
+    }
+    humans.sort((a, b) => (a.ownerId === app.me.id ? -1 : b.ownerId === app.me.id ? 1 : 0));
+
+    const keptByTarget = new Map();
+    const overflowHumans = [];
+    for (const h of humans) {
+      if (targetSet.has(h.color) && !keptByTarget.has(h.color)) {
+        keptByTarget.set(h.color, h);
+      } else {
+        overflowHumans.push(h);
+      }
+    }
+    for (const color of targets) {
+      if (!keptByTarget.has(color) && overflowHumans.length > 0 && keptByTarget.size < targets.length) {
+        keptByTarget.set(color, overflowHumans.shift());
+      }
+    }
+
+    for (const color of COLORS) {
+      const seat = app.state.seats[color];
+      seat.replacedOwnerId = null;
+      if (!targetSet.has(color)) {
+        seat.type = 'empty';
+        seat.ownerId = null;
+        seat.ready = false;
+      } else if (keptByTarget.has(color)) {
+        const h = keptByTarget.get(color);
+        seat.type = 'human';
+        seat.ownerId = h.ownerId;
+        seat.ready = h.ready;
+      } else {
+        seat.type = 'bot';
+        seat.ownerId = null;
+        seat.ready = false;
+      }
+    }
+  }
+
+  showLobbyError('');
+  app.state.seq += 1;
+  broadcastState();
+  renderAll();
+}
+
 function renderLobbyPanel() {
   const isHost = isAuthority();
+  const activeCountNow = activeSeatColors(app.state).length;
+  dom.playerCountGroup.hidden = !isHost;
   dom.localPresets.hidden = app.mode !== 'local';
+  for (const btn of dom.playerCountRow.querySelectorAll('button[data-players]')) {
+    const isSel = Number(btn.dataset.players) === activeCountNow;
+    btn.classList.toggle('is-active', isSel);
+    btn.setAttribute('aria-pressed', String(isSel));
+  }
+  if (app.mode === 'local') {
+    const hasBot = COLORS.some((c) => app.state.seats[c].type === 'bot');
+    const inferredMode = hasBot ? 'bots' : activeCountNow >= 2 ? 'pass' : app.localMatchType;
+    app.localMatchType = inferredMode;
+    for (const btn of dom.localPresets.querySelectorAll('button[data-local-mode]')) {
+      const isSel = btn.dataset.localMode === inferredMode;
+      btn.classList.toggle('is-active', isSel);
+      btn.setAttribute('aria-pressed', String(isSel));
+    }
+  }
   dom.rulesFieldset.disabled = !isHost;
   dom.optDiceMode.value = app.state.rules.diceMode || 'bag';
   dom.optMatchFormat.value = app.state.rules.matchFormat || 'classic';
@@ -2604,6 +2707,11 @@ dom.optFinishBonus.addEventListener('change', () => {
 dom.optTeamMode.addEventListener('change', () => {
   if (!isAuthority() || app.state.phase !== 'lobby') return;
   app.state.rules.teamMode = dom.optTeamMode.checked;
+  if (app.state.rules.teamMode && activeSeatColors(app.state).length < 4) {
+    applyPlayerCountPreset(4);
+    saveRulesToStorage();
+    return;
+  }
   app.state.seq += 1;
   saveRulesToStorage();
   broadcastState();
@@ -2652,35 +2760,25 @@ dom.optTurnTimer.addEventListener('change', () => {
 window.addEventListener('pointerdown', () => sound.unlock(), { once: true });
 window.addEventListener('keydown', () => sound.unlock(), { once: true });
 
-dom.localPresets.addEventListener('click', (event) => {
-  if (app.state.phase !== 'lobby') return;
-  const btn = event.target.closest('button[data-preset]');
-  if (!btn || app.mode !== 'local') return;
-  const preset = btn.dataset.preset;
-  if (preset === 'duel') {
-    app.state.seats = {
-      ruby: { color: 'ruby', type: 'human', ownerId: 'local-owner', label: '', botStyle: 'hunter' },
-      emerald: { color: 'emerald', type: 'empty', ownerId: null, label: '', botStyle: 'hunter' },
-      saffron: { color: 'saffron', type: 'bot', ownerId: null, label: 'Bot', botStyle: 'sprinter' },
-      sapphire: { color: 'sapphire', type: 'empty', ownerId: null, label: '', botStyle: 'guardian' },
-    };
-  } else if (preset === 'four-bots') {
-    app.state.seats = {
-      ruby: { color: 'ruby', type: 'human', ownerId: 'local-owner', label: '', botStyle: 'hunter' },
-      emerald: { color: 'emerald', type: 'bot', ownerId: null, label: 'Bot', botStyle: 'hunter' },
-      saffron: { color: 'saffron', type: 'bot', ownerId: null, label: 'Bot', botStyle: 'sprinter' },
-      sapphire: { color: 'sapphire', type: 'bot', ownerId: null, label: 'Bot', botStyle: 'guardian' },
-    };
-  } else if (preset === 'pass') {
-    app.state.seats = {
-      ruby: { color: 'ruby', type: 'human', ownerId: 'local-owner', label: '', botStyle: 'hunter' },
-      emerald: { color: 'emerald', type: 'human', ownerId: 'local-owner', label: '', botStyle: 'hunter' },
-      saffron: { color: 'saffron', type: 'human', ownerId: 'local-owner', label: '', botStyle: 'sprinter' },
-      sapphire: { color: 'sapphire', type: 'human', ownerId: 'local-owner', label: '', botStyle: 'guardian' },
-    };
+dom.playerCountRow.addEventListener('click', (event) => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  const btn = event.target.closest('button[data-players]');
+  if (!btn) return;
+  const count = Number(btn.dataset.players);
+  if (count === 2 || count === 3 || count === 4) {
+    applyPlayerCountPreset(count);
   }
-  app.state.seq += 1;
-  renderAll();
+});
+
+dom.localPresets.addEventListener('click', (event) => {
+  if (app.state.phase !== 'lobby' || app.mode !== 'local') return;
+  const btn = event.target.closest('button[data-local-mode]');
+  if (!btn) return;
+  const mode = btn.dataset.localMode;
+  if (mode !== 'bots' && mode !== 'pass') return;
+  app.localMatchType = mode;
+  const currentCount = Math.max(2, Math.min(4, activeSeatColors(app.state).length || 2));
+  applyPlayerCountPreset(currentCount);
 });
 
 dom.btnPlayAgain.addEventListener('click', () => {

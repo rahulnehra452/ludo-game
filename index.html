@@ -230,10 +230,21 @@
               <p class="panel-note" id="lobby-note"></p>
             </div>
 
-            <div class="preset-row" id="local-presets" hidden>
-              <button type="button" class="preset-btn" data-preset="duel">1 vs Bot</button>
-              <button type="button" class="preset-btn" data-preset="four-bots">1 vs 3 Bots</button>
-              <button type="button" class="preset-btn" data-preset="pass">4 Players</button>
+            <div class="setup-group" id="player-count-group" hidden>
+              <span class="setup-group-label">Players</span>
+              <div class="preset-row" id="player-count-row" role="group" aria-label="Number of players">
+                <button type="button" class="preset-btn" data-players="2" aria-pressed="true">2 Players</button>
+                <button type="button" class="preset-btn" data-players="3" aria-pressed="false">3 Players</button>
+                <button type="button" class="preset-btn" data-players="4" aria-pressed="false">4 Players</button>
+              </div>
+            </div>
+
+            <div class="setup-group" id="local-presets" hidden>
+              <span class="setup-group-label">Local opponents</span>
+              <div class="preset-row preset-row--two" id="local-mode-row" role="group" aria-label="Local opponent type">
+                <button type="button" class="preset-btn" data-local-mode="bots" aria-pressed="true">Vs Bots</button>
+                <button type="button" class="preset-btn" data-local-mode="pass" aria-pressed="false">Pass &amp; Play</button>
+              </div>
             </div>
 
             <div class="seats-setup-list" id="lobby-seats"></div>
