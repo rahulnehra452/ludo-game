@@ -19,7 +19,7 @@ import {
   getRollStakes,
   isHomeUnlocked,
   isTokenShielded,
-} from './ludo-engine.js?v=20261220j';
+} from './ludo-engine.js?v=20261220k';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -627,19 +627,23 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
         let dy = 0;
         let scale = 0.96;
         if (n === 2) {
-          dx = idx === 0 ? -0.21 : 0.21;
-          dy = idx === 0 ? -0.04 : 0.06;
-          scale = 0.78;
+          dx = idx === 0 ? -0.24 : 0.24;
+          dy = idx === 0 ? 0.02 : 0.06;
+          scale = 0.64;
         } else if (n === 3) {
-          const offsets = [[-0.22, 0.16], [0.22, 0.16], [0, -0.14]];
+          const offsets = [[-0.25, 0.22], [0.25, 0.22], [0, -0.22]];
           [dx, dy] = offsets[idx];
-          scale = 0.7;
-        } else if (n >= 4) {
-          const angle = (Math.PI * 2 * idx) / n - Math.PI / 4;
-          const radius = n === 4 ? 0.25 : Math.min(0.31, 0.2 + n * 0.015);
+          scale = 0.56;
+        } else if (n === 4) {
+          const offsets = [[-0.24, -0.20], [0.24, -0.20], [-0.24, 0.24], [0.24, 0.24]];
+          [dx, dy] = offsets[idx];
+          scale = 0.5;
+        } else if (n >= 5) {
+          const angle = (Math.PI * 2 * idx) / n - Math.PI / 2;
+          const radius = Math.min(0.32, 0.24 + (n - 4) * 0.02);
           dx = Math.cos(angle) * radius;
           dy = Math.sin(angle) * radius;
-          scale = n === 4 ? 0.64 : Math.max(0.46, 0.64 - (n - 4) * 0.035);
+          scale = Math.max(0.38, 0.48 - (n - 5) * 0.03);
         }
         layout.set(`${item.color}-${item.tokenIndex}`, { dx, dy, scale, cellCount: n });
       });
@@ -755,23 +759,18 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
 
       const cellKey = pos < 0 ? `Y:${move.tokenIndex}` : `P:${pos}`;
       const sharedLegal = legalByCell.get(cellKey) || [move];
-      let hitX = x;
-      let hitY = y - 0.18;
-      if (sharedLegal.length >= 2) {
-        const idxInCell = sharedLegal.indexOf(move);
-        const angle = (Math.PI * 2 * idxInCell) / sharedLegal.length - Math.PI / 4;
-        hitX = bx + Math.cos(angle) * 0.36;
-        hitY = by + Math.sin(angle) * 0.36 - 0.14;
-      }
+      const isCrowded = (off.cellCount || 1) >= 2;
+      const hitX = x;
+      const hitY = y - (isCrowded ? 0.12 * off.scale : 0.18);
 
       el('circle', {
         cx: x,
-        cy: y + 0.06,
-        r: 0.48 * off.scale + 0.05,
+        cy: y + (isCrowded ? 0.03 : 0.06),
+        r: isCrowded ? 0.36 * off.scale + 0.025 : 0.48 * off.scale + 0.05,
         fill: 'none',
         stroke: '#16202E',
-        'stroke-width': 0.06,
-        'stroke-dasharray': '0.18 0.09',
+        'stroke-width': isCrowded ? 0.042 : 0.06,
+        'stroke-dasharray': isCrowded ? '0.11 0.07' : '0.18 0.09',
         class: 'legal-ring',
       }, highlightLayer);
 
@@ -780,7 +779,7 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
 
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `token-hit-btn token-hit-btn--${color}${sharedLegal.length >= 2 ? ' is-stacked' : ''}`;
+      btn.className = `token-hit-btn token-hit-btn--${color}${isCrowded || sharedLegal.length >= 2 ? ' is-stacked' : ''}`;
       btn.style.left = `${(hitX / 15) * 100}%`;
       btn.style.top = `${(hitY / 15) * 100}%`;
       const actionDesc = move.entersPlay
