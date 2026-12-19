@@ -547,7 +547,20 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
     }
     reactionLayer.innerHTML = '';
     const pill = document.createElement('div');
-    pill.className = `reaction-toast reaction-toast--${color}`;
+    const yardAnchors = {
+      ruby: [3, 3],
+      emerald: [12, 3],
+      saffron: [12, 12],
+      sapphire: [3, 12],
+    };
+    let posClass = 'is-tr';
+    if (yardAnchors[color]) {
+      const [rx, ry] = rot(...yardAnchors[color]);
+      const isLeft = rx < 7.5;
+      const isTop = ry < 7.5;
+      posClass = isTop ? (isLeft ? 'is-tl' : 'is-tr') : (isLeft ? 'is-bl' : 'is-br');
+    }
+    pill.className = `reaction-toast reaction-toast--${color} ${posClass}`;
     pill.textContent = text;
     reactionLayer.appendChild(pill);
     reactionTimer = window.setTimeout(() => {
@@ -555,7 +568,7 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
       window.setTimeout(() => {
         if (pill.parentElement === reactionLayer) pill.remove();
       }, 220);
-    }, 1500);
+    }, 1600);
   };
 
   const computeCellStacks = (state) => {

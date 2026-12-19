@@ -137,6 +137,7 @@ const dom = {
   noticeBanner: document.getElementById('notice-banner'),
   noticeText: document.getElementById('notice-text'),
   noticeAction: document.getElementById('notice-action'),
+  noticeDismiss: document.getElementById('notice-dismiss'),
   minimizedView: document.getElementById('minimized-view'),
   minEmblem: document.getElementById('min-emblem'),
   minTitle: document.getElementById('min-title'),
@@ -817,14 +818,21 @@ function playEventSound(ev, { skipRollFeedback = false } = {}) {
   }
 }
 
-function showNotice(text, { isError = false, actionLabel = '', onAction = null } = {}) {
+function showNotice(
+  text,
+  { isError = false, tone = '', dismissible = true, actionLabel = '', onAction = null } = {}
+) {
   if (!text) {
     dom.noticeBanner.hidden = true;
+    dom.noticeBanner.classList.remove('is-error', 'is-info');
+    if (dom.noticeDismiss) dom.noticeDismiss.hidden = true;
     app.lastNoticeAction = null;
     return;
   }
+  const effectiveTone = tone || (isError ? 'error' : 'warn');
   dom.noticeText.textContent = text;
-  dom.noticeBanner.classList.toggle('is-error', isError);
+  dom.noticeBanner.classList.toggle('is-error', effectiveTone === 'error');
+  dom.noticeBanner.classList.toggle('is-info', effectiveTone === 'info');
   if (actionLabel && typeof onAction === 'function') {
     dom.noticeAction.textContent = actionLabel;
     dom.noticeAction.hidden = false;
@@ -832,6 +840,9 @@ function showNotice(text, { isError = false, actionLabel = '', onAction = null }
   } else {
     dom.noticeAction.hidden = true;
     app.lastNoticeAction = null;
+  }
+  if (dom.noticeDismiss) {
+    dom.noticeDismiss.hidden = !dismissible;
   }
   dom.noticeBanner.hidden = false;
 }
@@ -1141,7 +1152,7 @@ function switchToLocalPractice() {
   app.lastQueuedSyncSeq = -1;
   app.lastQueuedSyncPhase = '';
   app.lastProcessedRollKey = '';
-  showNotice('Playing a local practice copy on this device.');
+  showNotice('Playing a local practice copy on this device.', { tone: 'info' });
   updateConnectionLabel();
   renderAll();
 }
@@ -2567,7 +2578,28 @@ function renderTurnCard() {
     dom.rollSecondary.textContent = app.ownerMissing ? 'Host disconnected' : 'Next turn coming up';
   }
 
-  dom.turnHint.textContent = app.state.lastEvent ? app.state.lastEvent.message : '';
+  const ev = app.state.lastEvent;
+  const evMsg = ev ? ev.message : '';
+  dom.turnHint.textContent = evMsg;
+  dom.turnHint.className = 'turn-hint';
+  if (!evMsg) {
+    dom.turnHint.classList.add('is-empty');
+  } else {
+    if (ev.color && COLORS.includes(ev.color)) {
+      dom.turnHint.classList.add(`turn-hint--${ev.color}`);
+    }
+    if (
+      ev.type === 'capture' ||
+      ev.type === 'home' ||
+      ev.type === 'player_finished' ||
+      ev.type === 'match_finished' ||
+      ev.type === 'triple_six' ||
+      ev.type === 'timeout_skip' ||
+      ev.dice === 6
+    ) {
+      dom.turnHint.classList.add('is-highlight');
+    }
+  }
   dom.btnUndo.hidden = !(app.mode === 'local' && !isFinished && app.undoStack.length > 0);
   dom.btnUndo.disabled = app.rollingAnim || board.isAnimating();
 }
@@ -3322,6 +3354,10 @@ dom.noticeAction.addEventListener('click', () => {
   if (typeof app.lastNoticeAction === 'function') {
     app.lastNoticeAction();
   }
+});
+
+dom.noticeDismiss?.addEventListener('click', () => {
+  showNotice('');
 });
 
 dom.btnPlayLocalNow?.addEventListener('click', () => {

@@ -458,6 +458,16 @@ test('Board renderer corner HUD, tap-to-roll button, and stacked token badges', 
   assert.notEqual(overlay.children[0].style.left, overlay.children[1].style.left);
   assert.equal(overlay.children[0].children[0].textContent, '1');
   assert.equal(overlay.children[1].children[0].textContent, '2');
+
+  // Reaction bubbles anchor to each color's rotated corner yard.
+  const reactionLayer = stage.children[4];
+  assert.equal(reactionLayer.getAttribute('class') ?? reactionLayer.className, 'board-reaction-layer');
+  board.showReaction('Nice roll', 'ruby');
+  assert.ok(reactionLayer.children[0].className.includes('reaction-toast--ruby'));
+  assert.ok(reactionLayer.children[0].className.includes('is-tl'));
+  board.setRotation(3);
+  board.showReaction('Clutch!', 'ruby');
+  assert.ok(reactionLayer.children[0].className.includes('is-bl'));
 });
 
 test('Quick Start, Seat Guests, and format preset pills reduce start friction', async () => {

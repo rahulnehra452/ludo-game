@@ -124,8 +124,12 @@
       </header>
 
       <div class="notice-banner" id="notice-banner" role="status" aria-live="polite" hidden>
+        <span class="notice-dot" aria-hidden="true"></span>
         <p class="notice-text" id="notice-text"></p>
-        <button type="button" class="notice-action" id="notice-action" hidden></button>
+        <div class="notice-actions">
+          <button type="button" class="notice-action" id="notice-action" hidden></button>
+          <button type="button" class="notice-dismiss" id="notice-dismiss" aria-label="Dismiss notice" hidden>&times;</button>
+        </div>
       </div>
 
       <!-- Compact view shown when Free4Talk sends DISPLAY_MODE: MINIMIZED -->
