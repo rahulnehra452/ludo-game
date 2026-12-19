@@ -19,7 +19,7 @@ import {
   getRollStakes,
   isHomeUnlocked,
   isTokenShielded,
-} from './ludo-engine.js?v=20261219x';
+} from './ludo-engine.js?v=20261220b';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -1259,7 +1259,7 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
 
     if (isEntering) {
       const [tx, ty] = path[0];
-      await animateArc(node, curX, curY, tx, ty, 0.85, 0.96, 240, myToken);
+      await animateArc(node, curX, curY, tx, ty, 0.85, 0.96, 340, myToken);
       if (myToken !== animToken) return false;
       onStepSound?.(0);
       spawnRipple(tx, ty, pal.fill, 0.78);
@@ -1273,7 +1273,7 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
         const isCrescendo = isHighPayoff && i >= Math.max(0, path.length - 2);
         const targetScale = toPos === FINISH_POS && isLast ? 0.64 : 0.96;
         const hopLift = isCrescendo ? 0.62 : 0.38;
-        const hopDur = isCrescendo ? 118 : 72;
+        const hopDur = isCrescendo ? 210 : 150;
         await animateArc(node, curX, curY, tx, ty, hopLift, targetScale, hopDur, myToken);
         if (myToken !== animToken) return false;
         onStepSound?.(i);
@@ -1317,13 +1317,13 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
           for (let p = victimStartPos; p >= 0; p -= 1) {
             waypoints.push(rot(...getTokenGridCoords(hit.color, hit.tokenIndex, p)));
           }
-          const trackDur = Math.max(220, Math.min(620, Math.round(victimStartPos * 16)));
+          const trackDur = Math.max(380, Math.min(1100, Math.round(victimStartPos * 28)));
           const [sx, sy] = waypoints[waypoints.length - 1];
           const run = waypoints.length >= 2
             ? animateReturnPath(vNode, waypoints, trackDur, myToken)
             : Promise.resolve();
           return run
-            .then(() => (myToken === animToken ? animateArc(vNode, sx, sy, hx, hy + 0.16, 0.55, 0.84, 150, myToken) : null))
+            .then(() => (myToken === animToken ? animateArc(vNode, sx, sy, hx, hy + 0.16, 0.55, 0.84, 240, myToken) : null))
             .then(() => (myToken === animToken ? squashBounce(vNode, hx, hy + 0.16, 0.84, myToken) : null));
         }
         return animateArc(vNode, endX, endY, hx, hy + 0.16, 1.15, 0.84, 260, myToken).then(() =>

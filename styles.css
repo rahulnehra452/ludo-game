@@ -1127,6 +1127,16 @@ input:disabled {
   flex-shrink: 0;
 }
 
+.turn-status {
+  margin: 0;
+  min-height: 1.35em; /* Keeps the card from jumping when the line is briefly empty */
+  font-size: var(--text-small);
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+  color: var(--ink-primary);
+}
+
 .turn-hint {
   margin: 0;
   min-height: 1.35em;
@@ -1696,7 +1706,7 @@ details[open] > .rail-details-summary::after {
 .player-item--sapphire { --seat-border: var(--sapphire-solid); }
 
 .player-body {
-  flex: 1 1 0;
+  flex: 1 1 116px; /* Below this, the action button moves to its own line instead of squeezing the name */
   min-width: 0;
 }
 
@@ -2344,9 +2354,23 @@ body.is-minimized .app-shell {
     font-size: 1.05rem;
   }
 
+  /* Gives the line under the die its room, so the board keeps its size */
   .roll-btn {
-    min-height: 56px;
-    padding: 4px 12px;
+    width: 88px;
+    height: 88px;
+    min-height: 88px;
+    padding: 4px;
+    border-radius: 18px;
+  }
+
+  .die-face {
+    width: 70px;
+    height: 70px;
+  }
+
+  .die-face svg {
+    width: 58px;
+    height: 58px;
   }
 
   .turn-timer {

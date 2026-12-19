@@ -27,10 +27,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261219x';
-import { createBoardRenderer } from './ui-board.js?v=20261219x';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261219x';
-import { createSoundEngine } from './sound.js?v=20261219x';
+} from './ludo-engine.js?v=20261220b';
+import { createBoardRenderer } from './ui-board.js?v=20261220b';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220b';
+import { createSoundEngine } from './sound.js?v=20261220b';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -156,6 +156,7 @@ const dom = {
   rollHandCue: document.getElementById('roll-hand-cue'),
   rollPrimary: document.getElementById('roll-primary'),
   rollSecondary: document.getElementById('roll-secondary'),
+  turnStatus: document.getElementById('turn-status'),
   turnTimer: document.getElementById('turn-timer'),
   turnTimerVal: document.getElementById('turn-timer-val'),
   turnTimerFill: document.getElementById('turn-timer-fill'),
@@ -1880,6 +1881,7 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
     sound.playDiceShake(suspense);
   }
 
+  dom.turnStatus.textContent = 'Rolling…';
   if (!reduced) {
     const isTense = suspense === 'high' || suspense === 'clutch';
     const intervals = quickFinish
@@ -1904,6 +1906,7 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
   app.displayDice = finalValue;
   dom.dieFace.classList.remove('is-rolling');
   dom.dieFace.innerHTML = renderDieSvg(finalValue);
+  dom.turnStatus.textContent = `Rolled ${finalValue}`;
   sound.playDiceLand(finalValue, { suppressSixChime: outcomeType === 'triple_six' });
 
   if (outcomeType === 'triple_six') {
@@ -2645,18 +2648,30 @@ function renderTurnCard() {
   dom.btnShowResults.hidden = !isFinished;
 
   let secondary = '';
-  if (isMove) {
+  let status = ''; // Visible line under the die. The same facts reach screen readers through the button.
+  if (app.rollingAnim) {
+    dom.rollPrimary.textContent = 'Rolling…';
+    status = 'Rolling…';
+  } else if (isMove) {
     dom.rollPrimary.textContent = `Rolled ${app.state.dice}`;
     secondary = myTurn ? 'Tap a ringed piece to move' : 'Choosing a piece';
+    status = secondary;
   } else if (canRoll) {
     dom.rollPrimary.textContent = 'Roll';
     if (app.state.consecutiveSixes > 0) secondary = 'You rolled a 6, so you go again';
+    status = app.state.consecutiveSixes > 0 ? 'You rolled a 6. Roll again' : 'Tap the die to roll';
+  } else if (myTurn) {
+    dom.rollPrimary.textContent = 'Roll'; // Your piece is still moving; the die unlocks when it lands.
   } else if (seat.away) {
     dom.rollPrimary.textContent = `${meta.name} is away`;
     secondary = 'Their turn will be skipped';
+    status = 'Away. Their turn will be skipped';
   } else {
     dom.rollPrimary.textContent = seat.type === 'bot' ? 'Bot is playing' : 'Waiting for their roll';
+    status = dom.rollPrimary.textContent;
   }
+  dom.turnStatus.textContent = status;
+  dom.turnStatus.hidden = isFinished;
   dom.rollSecondary.textContent = secondary;
   dom.rollSecondary.hidden = !secondary;
 

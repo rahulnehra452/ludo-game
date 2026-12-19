@@ -116,3 +116,23 @@ test('Play Again gives a bot-covered seat back to its player', async () => {
   assert.equal(seats.saffron.ownerId, 'guest');
   app.stop();
 });
+
+test('The turn card says what to do next, in view of every player', async () => {
+  const app = await loadHost(match({ next: { ruby: 6, saffron: 2 }, tokens: { ruby: [5, 10, 0, 0] } }));
+  const status = () => app.el('turn-status').textContent;
+  assert.equal(status(), 'Tap the die to roll');
+  app.el('btn-roll').click();
+  assert.equal(status(), 'Rolling…', 'the roller must not be told to wait for someone else');
+  assert.ok(await until(() => status() === 'Tap a ringed piece to move'), status());
+  app.stop();
+});
+
+test('The turn card says who everyone is waiting for', async () => {
+  const app = await loadHost(match());
+  app.el('btn-roll').click();
+  assert.ok(await until(() => app.lastState()?.currentColor === 'saffron'));
+  assert.ok(await until(() => app.el('turn-status').textContent === 'Waiting for their roll'));
+  app.participants('host');
+  assert.ok(await until(() => app.el('turn-status').textContent === 'Away. Their turn will be skipped'));
+  app.stop();
+});
