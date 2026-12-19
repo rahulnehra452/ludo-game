@@ -162,6 +162,22 @@ test('Free4Talk bridge handshake, message routing, and local aliases', () => {
   const apexBridge = createFree4TalkBridge({});
   assert.equal(apexBridge.getParentOrigin(), 'https://free4talk.com');
   apexBridge.destroy();
+
+  // Retries READY until ME/READY completes and accepts either Free4Talk origin when unconfirmed.
+  const retryEnv = installDomGlobals({ hostname: 'rahulnehra452.github.io', origin: 'https://rahulnehra452.github.io', search: '' });
+  globalThis.document.referrer = '';
+  const retryEvents = [];
+  const retryBridge = createFree4TalkBridge({
+    onMe: (m) => retryEvents.push(['me', m]),
+    onDisplayMode: (d) => retryEvents.push(['mode', d]),
+  });
+  retryBridge.start();
+  assert.equal(retryEnv.posted.length, 2, 'Should post READY to both Free4Talk origins when referrer/ancestorOrigins absent');
+  retryEnv.win.emitMessage({ source: retryEnv.parentWin, origin: 'https://free4talk.com', data: { cmd: 'DISPLAY_MODE', data: DISPLAY_MODE.NORMAL } });
+  retryEnv.win.emitMessage({ source: retryEnv.parentWin, origin: 'https://free4talk.com', data: { cmd: 'ME', data: { id: 42, role: ROLE.OWNER } } });
+  assert.equal(retryBridge.getParentOrigin(), 'https://free4talk.com');
+  assert.deepEqual(retryEvents[1], ['me', { id: '42', role: ROLE.OWNER }]);
+  retryBridge.destroy();
 });
 
 test('Sound engine master volume, mute suspension, and fetch retry', async () => {

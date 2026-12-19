@@ -82,41 +82,97 @@ function resolveParentOrigin() {
 }
 
 export function createFree4TalkBridge(handlers) {
-  const parentOrigin = resolveParentOrigin();
+  let parentOrigin = resolveParentOrigin();
   const isEmbedded = window.parent && window.parent !== window;
   const isLocalHarness =
     parentOrigin === window.location.origin &&
     LOCAL_HOSTNAMES.has(window.location.hostname);
 
   let connected = false;
+  let handshakeCompleted = false;
   let me = { id: '', role: '' };
   let readySent = false;
   let readyReceived = false;
   let fallbackTimer = null;
+  let retryTimers = [];
+  let loadListenerAttached = false;
 
-  const post = (payload) => {
+  const post = (payload, targetOrigin = parentOrigin) => {
     if (!isEmbedded) return false;
     try {
-      window.parent.postMessage(payload, parentOrigin);
+      window.parent.postMessage(payload, targetOrigin);
       return true;
     } catch {
       return false;
     }
   };
 
+  const sendReadyOnce = () => {
+    if (!isEmbedded || handshakeCompleted) return;
+    if (isLocalHarness) {
+      post({ cmd: COMMAND.READY }, parentOrigin);
+      return;
+    }
+    const { ancestorOrigins } = window.location;
+    const hasExactOrigin =
+      (ancestorOrigins && ancestorOrigins.length > 0 && ALLOWED_F4T_ORIGINS.has(ancestorOrigins[0])) ||
+      (typeof document !== 'undefined' && document.referrer && (() => {
+        try {
+          return ALLOWED_F4T_ORIGINS.has(new URL(document.referrer).origin);
+        } catch {
+          return false;
+        }
+      })());
+    if (hasExactOrigin || connected) {
+      post({ cmd: COMMAND.READY }, parentOrigin);
+    } else {
+      for (const originCandidate of ALLOWED_F4T_ORIGINS) {
+        post({ cmd: COMMAND.READY }, originCandidate);
+      }
+    }
+  };
+
+  const clearRetryTimers = () => {
+    for (const id of retryTimers) {
+      window.clearTimeout(id);
+    }
+    retryTimers = [];
+    if (loadListenerAttached) {
+      window.removeEventListener('load', onWindowLoad);
+      loadListenerAttached = false;
+    }
+  };
+
+  const onWindowLoad = () => {
+    if (!handshakeCompleted) {
+      sendReadyOnce();
+    }
+  };
+
+  const isValidSenderOrigin = (origin) => {
+    if (origin === parentOrigin) return true;
+    if (!isLocalHarness && ALLOWED_F4T_ORIGINS.has(origin)) {
+      parentOrigin = origin;
+      return true;
+    }
+    return false;
+  };
+
   const handleMessage = (event) => {
     if (event.source !== window.parent) return;
-    if (event.origin !== parentOrigin) return;
+    if (!isValidSenderOrigin(event.origin)) return;
 
     const msg = event.data;
     if (!msg || typeof msg !== 'object') return;
 
     switch (msg.cmd) {
       case COMMAND.ME: {
-        if (msg.data && typeof msg.data.id === 'string') {
-          me = { id: msg.data.id, role: msg.data.role || ROLE.GUEST };
+        if (msg.data && msg.data.id !== undefined && msg.data.id !== null) {
+          me = { id: String(msg.data.id), role: msg.data.role || ROLE.GUEST };
           connected = true;
+          handshakeCompleted = true;
           clearFallbackTimer();
+          clearRetryTimers();
           handlers.onMe?.(me);
         }
         break;
@@ -141,7 +197,9 @@ export function createFree4TalkBridge(handlers) {
         if (!readyReceived) {
           readyReceived = true;
           connected = true;
+          handshakeCompleted = true;
           clearFallbackTimer();
+          clearRetryTimers();
           handlers.onReady?.();
         }
         break;
@@ -175,16 +233,32 @@ export function createFree4TalkBridge(handlers) {
 
     if (!readySent) {
       readySent = true;
-      post({ cmd: COMMAND.READY });
+      sendReadyOnce();
     }
+
+    if (typeof document !== 'undefined' && document.readyState !== 'complete') {
+      loadListenerAttached = true;
+      window.addEventListener('load', onWindowLoad, { once: true });
+    }
+
+    // Retry READY briefly in case parent attached its iframe listener after module execution.
+    retryTimers.push(
+      window.setTimeout(() => {
+        if (!handshakeCompleted) sendReadyOnce();
+      }, 650),
+      window.setTimeout(() => {
+        if (!handshakeCompleted) sendReadyOnce();
+      }, 1500)
+    );
 
     // If no Free4Talk handshake arrives shortly, offer standalone mode gracefully.
     fallbackTimer = window.setTimeout(() => {
       if (!connected && !readyReceived) {
+        clearRetryTimers();
         window.removeEventListener('message', handleMessage);
         handlers.onStandalone?.('No Free4Talk room host detected.');
       }
-    }, 1800);
+    }, 2400);
   };
 
   const sendMessage = (to, data, protocol = 'TCP') => {
@@ -239,6 +313,7 @@ export function createFree4TalkBridge(handlers) {
 
   const destroy = () => {
     clearFallbackTimer();
+    clearRetryTimers();
     window.removeEventListener('message', handleMessage);
   };
 
