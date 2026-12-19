@@ -27,10 +27,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220q';
-import { createBoardRenderer } from './ui-board.js?v=20261220q';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220q';
-import { createSoundEngine } from './sound.js?v=20261220q';
+} from './ludo-engine.js?v=20261220r';
+import { createBoardRenderer } from './ui-board.js?v=20261220r';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220r';
+import { createSoundEngine } from './sound.js?v=20261220r';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -2629,12 +2629,6 @@ function renderTurnCard() {
       dom.turnPlayer.textContent = formatWinnerHeading(app.state);
     } else {
       dom.turnPlayer.textContent = seatLabel || getSeatName(color);
-    }
-    const header = dom.turnPlayer.parentElement;
-    if (header?.classList) {
-      header.classList.remove('is-turn-swap');
-      void header.offsetWidth;
-      header.classList.add('is-turn-swap');
     }
   }
 
