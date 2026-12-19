@@ -27,10 +27,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220l';
-import { createBoardRenderer } from './ui-board.js?v=20261220l';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220l';
-import { createSoundEngine } from './sound.js?v=20261220l';
+} from './ludo-engine.js?v=20261220m';
+import { createBoardRenderer } from './ui-board.js?v=20261220m';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220m';
+import { createSoundEngine } from './sound.js?v=20261220m';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -2467,44 +2467,21 @@ function renderLobbyPanel() {
     }
 
     if (canRename) {
-      const nameInput = document.createElement('input');
-      nameInput.type = 'text';
-      nameInput.className = 'seat-name-input';
-      nameInput.id = `seat-name-${color}`;
-      nameInput.maxLength = 16;
-      nameInput.autocomplete = 'off';
-      nameInput.spellcheck = false;
-      nameInput.value = seatLabel;
-      nameInput.placeholder = `${meta.name} name`;
-      nameInput.setAttribute('aria-label', `${meta.name} player name`);
-      const commitRename = () => {
-        if (app.state.phase !== 'lobby') return;
-        const nextLabel = sanitizeSeatLabel(nameInput.value);
-        nameInput.value = nextLabel;
-        if (app.mode === 'f4t' && !isHost) {
-          const ownerId = findOwnerId();
-          if (ownerId) bridge.sendTcp(ownerId, { type: 'RENAME_SEAT', color, label: nextLabel });
-          return;
-        }
-        if ((seat.label || '') === nextLabel) return;
-        seat.label = nextLabel;
-        app.state.seq += 1;
-        broadcastState();
-        renderAll();
-      };
-      nameInput.addEventListener('input', () => {
-        if (app.mode === 'f4t' && !isHost) return;
-        seat.label = sanitizeSeatLabel(nameInput.value);
-        row.dataset.identity = `${isHost ? 1 : 0}:${seat.type}:${seat.ownerId || ''}:${seat.botStyle || ''}:${seat.label}:${canRename ? 1 : 0}:${seatsLocked ? 1 : 0}:${botsOn ? 1 : 0}:${app.mode}:${app.theme}:${mySeatColor || ''}:${participantsKey}`;
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'seat-edit-pill';
+      editBtn.id = `seat-edit-${color}`;
+      editBtn.textContent = 'Edit';
+      editBtn.setAttribute('aria-label', `Rename ${getSeatName(color)}`);
+      editBtn.addEventListener('click', () => {
+        app.pendingRenameColor = color;
+        dom.renameTitle.textContent = `Edit ${COLOR_META[color].name} name`;
+        dom.renameInput.value = sanitizeSeatLabel(app.state.seats[color]?.label);
+        dom.renameDialog.showModal();
+        dom.renameInput.focus();
+        dom.renameInput.select?.();
       });
-      nameInput.addEventListener('change', commitRename);
-      nameInput.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter') {
-          event.preventDefault();
-          nameInput.blur();
-        }
-      });
-      row.appendChild(nameInput);
+      head.appendChild(editBtn);
     }
 
     const actions = document.createElement('div');
