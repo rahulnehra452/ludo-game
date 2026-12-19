@@ -27,10 +27,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220s';
-import { createBoardRenderer } from './ui-board.js?v=20261220s';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220s';
-import { createSoundEngine } from './sound.js?v=20261220s';
+} from './ludo-engine.js?v=20261220t';
+import { createBoardRenderer } from './ui-board.js?v=20261220t';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220t';
+import { createSoundEngine } from './sound.js?v=20261220t';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -108,6 +108,8 @@ function renderIconSvg(name) {
   }
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.5 2.5 0 0 1 4.9.8c0 1.8-2.4 2.2-2.4 3.8"/><circle cx="12" cy="17.2" r="0.8" fill="currentColor"/></svg>`;
 }
+
+const CROWN_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18L2 8l5.5 4L12 5l4.5 7L22 8l-1 10H3z" fill="#F8DA16" stroke="#16202E" stroke-width="1.8" stroke-linejoin="round"/><rect x="3" y="18" width="18" height="3" rx="1" fill="#E6B800" stroke="#16202E" stroke-width="1.6"/></svg>`;
 
 const REACTION_LABELS = {
   nice: 'Flex!',
@@ -207,6 +209,7 @@ const dom = {
   moveLogCount: document.getElementById('move-log-count'),
   moveLog: document.getElementById('move-log'),
   victoryDialog: document.getElementById('victory-dialog'),
+  victorySpotlight: document.getElementById('victory-spotlight'),
   victoryTitle: document.getElementById('victory-title'),
   victorySub: document.getElementById('victory-sub'),
   standingsList: document.getElementById('standings-list'),
@@ -320,6 +323,8 @@ const app = {
   autoDefaultBotColor: null,
   consecutiveTimeouts: {},
   stats: { games: 0, wins: 0, captures: 0 },
+  champion: { ownerId: null, streak: 0 },
+  lastChampionSeq: -1,
   lastTurnSoundSeq: -1,
   meReceived: false,
   readyPending: false,
@@ -857,7 +862,25 @@ function remainingMs(deadline) {
   return deadline > Date.now() ? deadline - Date.now() : 0;
 }
 
+function updateChampionFromFinishedState(state) {
+  if (!isAuthority() || !state || state.phase !== 'finished') return;
+  if (app.lastChampionSeq === state.seq) return;
+  app.lastChampionSeq = state.seq;
+  const winnerColor = state.rankings?.[0];
+  const winnerSeat = winnerColor ? state.seats?.[winnerColor] : null;
+  if (winnerSeat?.type === 'human' && winnerSeat.ownerId) {
+    if (app.champion.ownerId === winnerSeat.ownerId) {
+      app.champion = { ownerId: winnerSeat.ownerId, streak: (app.champion.streak || 1) + 1 };
+    } else {
+      app.champion = { ownerId: winnerSeat.ownerId, streak: 1 };
+    }
+  } else {
+    app.champion = { ownerId: null, streak: 0 };
+  }
+}
+
 function buildSyncMessage(forceSync) {
+  updateChampionFromFinishedState(app.state);
   return {
     type: 'STATE_SYNC',
     sessionId: app.hostSessionId,
@@ -866,6 +889,7 @@ function buildSyncMessage(forceSync) {
     history: app.moveHistory.slice(0, 30),
     turnLeftMs: remainingMs(app.turnDeadline),
     rushLeftMs: app.state.phase === 'playing' && app.state.rules?.matchFormat === 'rush' ? remainingMs(app.rushEndsAt) : 0,
+    champion: { ownerId: app.champion.ownerId || null, streak: Number(app.champion.streak) || 0 },
   };
 }
 
@@ -1062,6 +1086,17 @@ function getCornerSeatLabelNode(color) {
   return getProfileElement('name', seat.ownerId, isCurrent ? 'corner-active' : 'corner');
 }
 
+function isSeatChampion(color) {
+  const seat = app.state.seats[color];
+  return Boolean(
+    seat &&
+    seat.type === 'human' &&
+    seat.ownerId &&
+    app.champion.ownerId &&
+    seat.ownerId === app.champion.ownerId
+  );
+}
+
 const board = createBoardRenderer(
   dom.boardMount,
   (tokenIndex) => {
@@ -1070,6 +1105,7 @@ const board = createBoardRenderer(
   {
     getSeatLabel: shortCornerSeatLabel,
     getSeatLabelNode: getCornerSeatLabelNode,
+    getCornerCrownSvg: (color) => (isSeatChampion(color) ? CROWN_SVG : ''),
   }
 );
 
@@ -1716,6 +1752,11 @@ function handleGuestMessage(from, msg) {
     const historyCopy = Array.isArray(msg.history) ? msg.history.slice(0, 30) : null;
     const syncedTurnEndsAt = msg.turnLeftMs > 0 ? Date.now() + Number(msg.turnLeftMs) : 0;
     const syncedRushEndsAt = msg.rushLeftMs > 0 ? Date.now() + Number(msg.rushLeftMs) : 0;
+    if (msg.champion && typeof msg.champion === 'object') {
+      const ownerId = typeof msg.champion.ownerId === 'string' && msg.champion.ownerId ? msg.champion.ownerId : null;
+      const streak = ownerId ? Math.max(1, Number(msg.champion.streak) || 1) : 0;
+      app.champion = { ownerId, streak };
+    }
 
     app.guestSyncQueue = app.guestSyncQueue
       .then(() => applyGuestStateSync(incoming, historyCopy, syncedTurnEndsAt, isNewHostSession || skipStaleAnim, syncedRushEndsAt))
@@ -2769,8 +2810,10 @@ function renderPlayersList() {
       app.state.phase === 'playing' &&
       seat.type === 'bot' &&
       seat.replacedOwnerId === app.me.id;
+    const isChamp = isSeatChampion(color);
+    const champStreak = isChamp ? app.champion.streak || 1 : 0;
     const seatLabel = sanitizeSeatLabel(seat.label);
-    const identityKey = `${seat.type}:${seat.ownerId || ''}:${seat.replacedOwnerId || ''}:${seat.botStyle || ''}:${seatLabel}:${app.mode}:${app.theme}:${isOffline ? 1 : 0}:${showBotBtn ? 1 : 0}:${showHandToBot ? 1 : 0}:${canReclaim ? 1 : 0}:${showRemoveBtn ? 1 : 0}:${showLeaveBtn ? 1 : 0}`;
+    const identityKey = `${seat.type}:${seat.ownerId || ''}:${seat.replacedOwnerId || ''}:${seat.botStyle || ''}:${seatLabel}:${app.mode}:${app.theme}:${isOffline ? 1 : 0}:${showBotBtn ? 1 : 0}:${showHandToBot ? 1 : 0}:${canReclaim ? 1 : 0}:${showRemoveBtn ? 1 : 0}:${showLeaveBtn ? 1 : 0}:${isChamp ? champStreak : 0}`;
 
     let li = existing.get(color);
     if (!li || li.dataset.identity !== identityKey) {
@@ -2786,10 +2829,20 @@ function renderPlayersList() {
       li.appendChild(emblem);
 
       if (seat.type === 'human' && app.mode === 'f4t' && seat.ownerId) {
+        const wrap = document.createElement('span');
+        wrap.className = 'player-avatar-wrap';
         const av = document.createElement('span');
         av.className = 'player-avatar-slot';
         av.appendChild(getProfileElement('avatar', seat.ownerId, 'score'));
-        li.appendChild(av);
+        wrap.appendChild(av);
+        if (isChamp) {
+          const crown = document.createElement('span');
+          crown.className = 'avatar-crown';
+          crown.setAttribute('aria-label', champStreak >= 2 ? `Champion, ${champStreak} wins in a row` : 'Reigning champion');
+          crown.innerHTML = CROWN_SVG;
+          wrap.appendChild(crown);
+        }
+        li.appendChild(wrap);
       }
 
       const body = document.createElement('div');
@@ -2807,6 +2860,14 @@ function renderPlayersList() {
         nm.className = 'player-label';
         nm.textContent = seatDisplayName(color);
         nameRow.appendChild(nm);
+      }
+
+      if (isChamp && champStreak >= 2) {
+        const streakPill = document.createElement('span');
+        streakPill.className = 'champ-streak-pill';
+        streakPill.textContent = `x${champStreak}`;
+        streakPill.setAttribute('aria-label', `${champStreak} win streak`);
+        nameRow.appendChild(streakPill);
       }
 
       if (isOffline) {
@@ -3022,7 +3083,37 @@ function renderVictoryDialog() {
     return;
   }
   app.lastVictorySeq = app.state.seq;
+  updateChampionFromFinishedState(app.state);
   recordMatchStats(app.state);
+
+  if (dom.victorySpotlight) {
+    dom.victorySpotlight.innerHTML = '';
+    const winColor = app.state.rankings?.[0];
+    const winSeat = winColor ? app.state.seats?.[winColor] : null;
+    if (winSeat?.type === 'human' && app.mode === 'f4t' && winSeat.ownerId) {
+      const wrap = document.createElement('span');
+      wrap.className = 'victory-avatar-wrap';
+      const av = document.createElement('span');
+      av.className = 'player-avatar-slot victory-avatar-slot';
+      av.appendChild(getProfileElement('avatar', winSeat.ownerId, 'victory'));
+      const crown = document.createElement('span');
+      crown.className = 'victory-crown';
+      crown.setAttribute('aria-hidden', 'true');
+      crown.innerHTML = CROWN_SVG;
+      wrap.appendChild(crown);
+      wrap.appendChild(av);
+      dom.victorySpotlight.appendChild(wrap);
+
+      const badge = document.createElement('span');
+      badge.className = 'victory-champ-badge';
+      const st = app.champion.ownerId === winSeat.ownerId ? app.champion.streak || 1 : 1;
+      badge.textContent = st >= 2 ? `Champion · x${st} streak` : 'Champion';
+      dom.victorySpotlight.appendChild(badge);
+      dom.victorySpotlight.hidden = false;
+    } else {
+      dom.victorySpotlight.hidden = true;
+    }
+  }
 
   const isRush = app.state.rules?.matchFormat === 'rush';
   dom.victoryTitle.textContent = formatWinnerHeading(app.state);
