@@ -382,19 +382,26 @@ test('Free4Talk 2-3 player lobby removes default bots while preserving manual an
   assert.equal(globalThis.document.getElementById('seat-select-emerald').value, 'empty');
   assert.equal(globalThis.document.getElementById('seat-select-saffron').value, 'empty');
 
-  // 2. When 2nd and 3rd players join and sit -> only human seats, no bots.
+  // 2. When 2nd and 3rd players join -> automatically seated in open corners without bots.
   let synced = null;
   win.emitMessage({
     source: parentWin,
     origin: 'http://localhost:8080',
     data: { cmd: 'PARTICIPANT_LIST', data: [{ id: 'host-1', role: ROLE.OWNER }, { id: 'guest-2', role: ROLE.GUEST }, { id: 'guest-3', role: ROLE.GUEST }] },
   });
-  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'MESSAGE', from: 'guest-2', data: { type: 'JOIN_SEAT', color: 'emerald' } } });
-  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'MESSAGE', from: 'guest-3', data: { type: 'JOIN_SEAT', color: 'sapphire' } } });
   synced = latestSyncState();
   assert.equal(synced.seats.ruby.type, 'human');
-  assert.equal(synced.seats.emerald.type, 'human');
-  assert.equal(synced.seats.sapphire.type, 'human');
+  assert.equal(synced.seats.saffron.ownerId, 'guest-2');
+  assert.equal(synced.seats.emerald.ownerId, 'guest-3');
+  assert.equal(synced.seats.sapphire.type, 'empty');
+
+  // Guest-3 switches to sapphire; guest-2 then switches to emerald.
+  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'MESSAGE', from: 'guest-3', data: { type: 'JOIN_SEAT', color: 'sapphire' } } });
+  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'MESSAGE', from: 'guest-2', data: { type: 'JOIN_SEAT', color: 'emerald' } } });
+  synced = latestSyncState();
+  assert.equal(synced.seats.ruby.type, 'human');
+  assert.equal(synced.seats.emerald.ownerId, 'guest-2');
+  assert.equal(synced.seats.sapphire.ownerId, 'guest-3');
   assert.equal(synced.seats.saffron.type, 'empty');
 
   // 3. Clicking 3 Players or leave seat keeps 3rd seat empty (no bots).
@@ -587,20 +594,22 @@ test('Quick Start, Seat Guests, and format preset pills reduce start friction', 
   });
   win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'READY' } });
 
-  // Format preset pill switches format in one click.
+  // Format preset pill switches format in one click; guest-b is auto-seated on PARTICIPANT_LIST.
   formatRow.dispatchEvent('click', { target: { closest: () => formatBtns[2] } }); // sprint
   let synced = latestSyncState();
   assert.equal(synced.rules.matchFormat, 'sprint');
+  assert.equal(synced.seats.ruby.ownerId, 'host-a');
+  assert.equal(synced.seats.saffron.ownerId, 'guest-b');
 
-  // Seat Guests button seats waiting room members in one click.
+  // Leaving guest seat reveals Seat Guests button; clicking Seat Guests re-seats guest-b.
+  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'MESSAGE', from: 'guest-b', data: { type: 'LEAVE_SEAT', color: 'saffron' } } });
   const seatRoomBtn = globalThis.document.getElementById('btn-seat-room');
   assert.equal(seatRoomBtn.hidden, false);
   seatRoomBtn.dispatchEvent('click');
   synced = latestSyncState();
-  assert.equal(synced.seats.ruby.ownerId, 'host-a');
   assert.equal(synced.seats.saffron.ownerId, 'guest-b');
 
-  // Leaving guest seat leaves only 1 seat active: Start Match is disabled while bots are hidden; enabling bots allows Start vs Bot.
+  // Leaving again leaves only 1 seat active: Start Match is disabled while bots are hidden; enabling bots allows Start vs Bot.
   win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'MESSAGE', from: 'guest-b', data: { type: 'LEAVE_SEAT', color: 'saffron' } } });
   const btnStart = globalThis.document.getElementById('btn-start');
   assert.equal(btnStart.disabled, true);
@@ -714,21 +723,29 @@ test('Host can reclaim own seat from bot and deferred guest roll executes after 
   };
 
   win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'ME', data: { id: 'host-r', role: ROLE.OWNER } } });
+  // Simulate Free4Talk omitting local user from PARTICIPANT_LIST: host must still count as present and never show Offline.
   win.emitMessage({
     source: parentWin,
     origin: 'http://localhost:8080',
-    data: { cmd: 'PARTICIPANT_LIST', data: [{ id: 'host-r', role: ROLE.OWNER }, { id: 'guest-r', role: ROLE.GUEST }] },
+    data: { cmd: 'PARTICIPANT_LIST', data: [{ id: 'guest-r', role: ROLE.GUEST }] },
   });
   win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'READY' } });
+  assert.equal(globalThis.document.getElementById('room-roster-count').textContent, '2');
 
-  // Seat guest in saffron: by default (bots disabled), "To Bot" is hidden in player list.
-  globalThis.document.getElementById('btn-seat-room').dispatchEvent('click');
+  // Guest auto-seats in saffron; by default (bots disabled), "To Bot" and false "Offline" pills are absent.
   globalThis.document.getElementById('btn-start').dispatchEvent('click');
   let synced = latestSyncState();
   assert.equal(synced.phase, 'playing');
+  assert.equal(synced.seats.saffron.ownerId, 'guest-r');
 
   const playerList = globalThis.document.getElementById('player-list');
   const rubyLiDefault = playerList.children.find((li) => li.dataset.color === 'ruby');
+  const collectText = (node) =>
+    [node?.textContent || '', ...(node?.children || []).map(collectText)].join(' ');
+  assert.ok(
+    !collectText(rubyLiDefault).includes('Offline'),
+    'Host must never be shown as Offline even if PARTICIPANT_LIST omits me'
+  );
   assert.equal(rubyLiDefault.children.some((c) => c.tagName === 'BUTTON' && c.textContent === 'To Bot'), false);
 
   // Return to lobby, enable bots, restart -> now Host sees "To Bot" and can reclaim.

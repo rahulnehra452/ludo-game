@@ -181,7 +181,10 @@ export function createFree4TalkBridge(handlers) {
         if (Array.isArray(msg.data)) {
           connected = true;
           clearFallbackTimer();
-          handlers.onParticipantList?.(msg.data);
+          const normalized = msg.data
+            .filter((p) => p && p.id !== undefined && p.id !== null)
+            .map((p) => ({ ...p, id: String(p.id), role: p.role || ROLE.GUEST }));
+          handlers.onParticipantList?.(normalized);
         }
         break;
       }

@@ -264,7 +264,10 @@ const sound = createSoundEngine();
 const app = {
   mode: 'connecting', // 'connecting' | 'f4t' | 'local'
   me: { id: 'local-owner', role: ROLE.OWNER },
+  rawParticipants: [],
   participants: [],
+  participantsReceived: false,
+  declinedAutoSeatIds: new Set(),
   displayMode: DISPLAY_MODE.NORMAL,
   ownerMissing: false,
   state: createCleanUiLobbyState(),
@@ -924,9 +927,77 @@ const board = createBoardRenderer(
   }
 );
 
+function syncNormalizedParticipants() {
+  const seen = new Set();
+  const list = [];
+  for (const raw of app.rawParticipants) {
+    if (!raw || raw.id === undefined || raw.id === null) continue;
+    const id = String(raw.id);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    list.push({ ...raw, id, role: raw.role || ROLE.GUEST });
+  }
+  if (app.mode === 'f4t' && app.meReceived && app.me.id) {
+    const myId = String(app.me.id);
+    if (!seen.has(myId)) {
+      list.unshift({ id: myId, role: app.me.role || ROLE.OWNER });
+    }
+  }
+  app.participants = list;
+}
+
+function getPresentParticipantIds() {
+  const presentIds = new Set(app.participants.map((p) => p.id));
+  if (app.mode === 'f4t' && app.meReceived && app.me.id) {
+    presentIds.add(String(app.me.id));
+  }
+  return presentIds;
+}
+
+function autoSeatNewParticipants() {
+  if (!isAuthority() || app.mode !== 'f4t' || !app.meReceived || app.state.phase !== 'lobby') return false;
+  if (app.state.rules?.seatsLocked) return false;
+  const seated = new Set();
+  for (const c of COLORS) {
+    const seat = app.state.seats[c];
+    if (seat.type === 'human' && seat.ownerId) {
+      seated.add(seat.ownerId);
+    }
+  }
+  const preferredOrder = ['ruby', 'saffron', 'emerald', 'sapphire'];
+  let seatedAny = false;
+  for (const p of app.participants) {
+    if (!p || typeof p.id !== 'string') continue;
+    if (seated.has(p.id) || app.declinedAutoSeatIds.has(p.id)) continue;
+    const openColor =
+      preferredOrder.find((c) => app.state.seats[c].type === 'empty') ||
+      (app.autoDefaultBotColor && app.state.seats[app.autoDefaultBotColor]?.type === 'bot' ? app.autoDefaultBotColor : null);
+    if (!openColor) break;
+    if (app.autoDefaultBotColor === openColor) {
+      app.autoDefaultBotColor = null;
+    }
+    const seat = app.state.seats[openColor];
+    seat.type = 'human';
+    seat.ownerId = p.id;
+    seat.ready = false;
+    seat.replacedOwnerId = null;
+    seated.add(p.id);
+    seatedAny = true;
+  }
+  if (seatedAny) {
+    clearDefaultBotIfMultiPlayer();
+  }
+  return seatedAny;
+}
+
 function pruneDepartedSeats(state) {
   if (app.mode !== 'f4t') return false;
-  const presentIds = new Set(app.participants.map((p) => p.id));
+  const presentIds = getPresentParticipantIds();
+  for (const declinedId of [...app.declinedAutoSeatIds]) {
+    if (!presentIds.has(declinedId)) {
+      app.declinedAutoSeatIds.delete(declinedId);
+    }
+  }
   let changed = false;
   for (const color of COLORS) {
     const seat = state.seats[color];
@@ -937,6 +1008,61 @@ function pruneDepartedSeats(state) {
     }
   }
   return changed;
+}
+
+function syncF4tPresenceAndSeats() {
+  if (app.mode !== 'f4t' || !app.meReceived) return;
+  if (isAuthority()) {
+    let changed = false;
+    let departed = false;
+    if (app.state.phase === 'lobby') {
+      departed = pruneDepartedSeats(app.state);
+      changed = departed;
+      if (autoSeatNewParticipants()) {
+        changed = true;
+      }
+      if (clearDefaultBotIfMultiPlayer()) {
+        changed = true;
+      }
+    }
+    if (changed) {
+      app.state.seq += 1;
+      if (departed) {
+        pushLog('A participant left the lobby. Their seat is open.');
+      }
+    }
+    broadcastState();
+    return;
+  }
+  if (app.me.role === ROLE.GUEST && app.participantsReceived) {
+    const hasOwner = app.participants.some((p) => p.role === ROLE.OWNER);
+    const wasOwnerMissing = app.ownerMissing;
+    app.ownerMissing = !hasOwner;
+    if (app.ownerMissing) {
+      clearRollRecoveryTimer();
+      stopTurnTimer();
+      stopRushTimer();
+      app.rollingAnim = false;
+      app.guestReceivedRollStart = false;
+      dom.dieFace.classList.remove('is-rolling');
+      app.lastQueuedSyncSeq = -1;
+      app.lastQueuedSyncPhase = '';
+      showNotice(
+        'The room host closed Ludo Game. Updates are paused until the host reopens the app.',
+        {
+          isError: false,
+          actionLabel: 'Switch to Local Practice',
+          onAction: switchToLocalPractice,
+        }
+      );
+    } else if (wasOwnerMissing) {
+      showNotice('');
+      const ownerId = findOwnerId();
+      if (ownerId) {
+        bridge.sendTcp(ownerId, { type: 'HELLO_REQUEST' });
+      }
+    }
+  }
 }
 
 function clearDefaultBotIfMultiPlayer() {
@@ -967,18 +1093,20 @@ const bridge = createFree4TalkBridge({
     const prevRole = app.me.role;
     const wasConnectedF4t = app.mode === 'f4t';
     const wasOwnerMissing = app.ownerMissing;
-    app.me = me;
+    app.me = { id: String(me.id), role: me.role || ROLE.GUEST };
     app.meReceived = true;
     app.mode = 'f4t';
     app.ownerMissing = false;
+    syncNormalizedParticipants();
     if (wasOwnerMissing || me.role === ROLE.OWNER) {
       showNotice('');
     }
     if (me.role === ROLE.OWNER && app.state.seats.ruby.ownerId === 'local-owner') {
       app.botsEnabled = false;
+      app.declinedAutoSeatIds.clear();
       applySavedRulesToLobby(app.state);
       app.state.rules.allowBots = false;
-      app.state.seats.ruby.ownerId = me.id;
+      app.state.seats.ruby.ownerId = app.me.id;
       app.state.seats.ruby.type = 'human';
       app.state.seats.saffron.type = 'empty';
       app.state.seats.saffron.ownerId = null;
@@ -994,6 +1122,7 @@ const bridge = createFree4TalkBridge({
       app.autoDefaultBotColor = null;
     }
     updateConnectionLabel();
+    syncF4tPresenceAndSeats();
     if (app.readyPending) {
       app.readyPending = false;
       if (app.me.role === ROLE.OWNER) {
@@ -1019,57 +1148,10 @@ const bridge = createFree4TalkBridge({
   },
 
   onParticipantList(list) {
-    app.participants = Array.isArray(list) ? list : [];
-
-    if (isAuthority() && app.mode === 'f4t' && app.meReceived) {
-      // Ensure OWNER keeps or drops departed guest seats cleanly.
-      let changed = false;
-      let departed = false;
-      if (app.state.phase === 'lobby') {
-        departed = pruneDepartedSeats(app.state);
-        changed = departed;
-        if (clearDefaultBotIfMultiPlayer()) {
-          changed = true;
-        }
-      }
-      if (changed) {
-        app.state.seq += 1;
-        if (departed) {
-          pushLog('A participant left the lobby. Their seat is open.');
-        }
-      }
-      // Send fresh state to all current participants (covers late joiners).
-      broadcastState();
-    } else if (app.mode === 'f4t' && app.meReceived && app.me.role === ROLE.GUEST) {
-      const hasOwner = app.participants.some((p) => p.role === ROLE.OWNER);
-      const wasOwnerMissing = app.ownerMissing;
-      app.ownerMissing = !hasOwner;
-      if (app.ownerMissing) {
-        clearRollRecoveryTimer();
-        stopTurnTimer();
-        stopRushTimer();
-        app.rollingAnim = false;
-        app.guestReceivedRollStart = false;
-        dom.dieFace.classList.remove('is-rolling');
-        app.lastQueuedSyncSeq = -1;
-        app.lastQueuedSyncPhase = '';
-        showNotice(
-          'The room host closed Ludo Game. Updates are paused until the host reopens the app.',
-          {
-            isError: false,
-            actionLabel: 'Switch to Local Practice',
-            onAction: switchToLocalPractice,
-          }
-        );
-      } else if (wasOwnerMissing) {
-        showNotice('');
-        const ownerId = findOwnerId();
-        if (ownerId) {
-          bridge.sendTcp(ownerId, { type: 'HELLO_REQUEST' });
-        }
-      }
-    }
-
+    app.rawParticipants = Array.isArray(list) ? list : [];
+    app.participantsReceived = true;
+    syncNormalizedParticipants();
+    syncF4tPresenceAndSeats();
     renderAll();
   },
 
@@ -1219,6 +1301,7 @@ function handleOwnerMessage(from, msg) {
     seat.type = 'human';
     seat.ownerId = from;
     seat.ready = false;
+    app.declinedAutoSeatIds.delete(from);
     clearDefaultBotIfMultiPlayer();
     app.state.seq += 1;
     pushLog(`A player joined the ${COLOR_META[color].name} seat.`);
@@ -1235,6 +1318,7 @@ function handleOwnerMessage(from, msg) {
       seat.type = 'empty';
       seat.ownerId = null;
       seat.ready = false;
+      app.declinedAutoSeatIds.add(from);
       app.state.seq += 1;
       broadcastState();
       renderAll();
@@ -2124,28 +2208,8 @@ function getUnseatedParticipants() {
 
 function seatWaitingParticipants() {
   if (!isAuthority() || app.mode !== 'f4t' || app.state.phase !== 'lobby') return;
-  const waiting = getUnseatedParticipants();
-  if (waiting.length === 0) return;
-
-  const preferredOrder = ['ruby', 'saffron', 'emerald', 'sapphire'];
-  let seatedAny = false;
-  for (const p of waiting) {
-    const openColor = preferredOrder.find((c) => app.state.seats[c].type === 'empty')
-      || (app.autoDefaultBotColor && app.state.seats[app.autoDefaultBotColor]?.type === 'bot' ? app.autoDefaultBotColor : null);
-    if (!openColor) break;
-    if (app.autoDefaultBotColor === openColor) {
-      app.autoDefaultBotColor = null;
-    }
-    const seat = app.state.seats[openColor];
-    seat.type = 'human';
-    seat.ownerId = p.id;
-    seat.ready = false;
-    seat.replacedOwnerId = null;
-    seatedAny = true;
-  }
-
-  if (seatedAny) {
-    clearDefaultBotIfMultiPlayer();
+  app.declinedAutoSeatIds.clear();
+  if (autoSeatNewParticipants()) {
     showLobbyError('');
     app.state.seq += 1;
     broadcastState();
@@ -2397,11 +2461,17 @@ function renderLobbyPanel() {
           app.autoDefaultBotColor = null;
         }
         const val = select.value;
+        const prevOwnerId = seat.type === 'human' ? seat.ownerId : null;
         if (val === 'empty' || val === 'bot') {
+          if (prevOwnerId) app.declinedAutoSeatIds.add(prevOwnerId);
           seat.type = val;
           seat.ownerId = null;
         } else if (val.startsWith('p:')) {
           const pid = val.slice(2);
+          app.declinedAutoSeatIds.delete(pid);
+          if (prevOwnerId && prevOwnerId !== pid) {
+            app.declinedAutoSeatIds.add(prevOwnerId);
+          }
           for (const other of COLORS) {
             if (other !== color && app.state.seats[other].type === 'human' && app.state.seats[other].ownerId === pid) {
               app.state.seats[other].type = 'empty';
@@ -2685,7 +2755,7 @@ function replaceSeatWithBot(color, { reason = 'offline' } = {}) {
 
 function renderPlayersList() {
   const active = activeSeatColors(app.state);
-  const presentIds = new Set(app.participants.map((p) => p.id));
+  const presentIds = getPresentParticipantIds();
   const existing = new Map();
   for (const li of [...dom.playerList.children]) {
     existing.set(li.dataset.color, li);
@@ -2707,6 +2777,7 @@ function renderPlayersList() {
       app.state.phase === 'playing' &&
       seat.type === 'human' &&
       Boolean(seat.ownerId) &&
+      seat.ownerId !== app.me.id &&
       !presentIds.has(seat.ownerId);
     const showBotBtn = isOffline && isAuthority() && isBotsEnabled();
     const showHandToBot =
@@ -3360,6 +3431,7 @@ function performReturnToLobby() {
     app.state.seats[color].replacedOwnerId = null;
   }
   app.state = resetToLobby(app.state);
+  app.declinedAutoSeatIds.clear();
   if (!isBotsEnabled()) {
     for (const color of COLORS) {
       if (app.state.seats[color].type === 'bot') {
