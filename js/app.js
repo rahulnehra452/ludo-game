@@ -27,10 +27,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220m';
-import { createBoardRenderer } from './ui-board.js?v=20261220m';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220m';
-import { createSoundEngine } from './sound.js?v=20261220m';
+} from './ludo-engine.js?v=20261220n';
+import { createBoardRenderer } from './ui-board.js?v=20261220n';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220n';
+import { createSoundEngine } from './sound.js?v=20261220n';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -254,12 +254,6 @@ const dom = {
   leaveSub: document.getElementById('leave-sub'),
   btnLeaveYes: document.getElementById('btn-leave-yes'),
   btnLeaveNo: document.getElementById('btn-leave-no'),
-  renameDialog: document.getElementById('rename-dialog'),
-  renameForm: document.getElementById('rename-form'),
-  renameTitle: document.getElementById('rename-title'),
-  renameInput: document.getElementById('rename-input'),
-  btnRenameSave: document.getElementById('btn-rename-save'),
-  btnRenameCancel: document.getElementById('btn-rename-cancel'),
   liveAnnouncer: document.getElementById('live-announcer'),
 };
 
@@ -301,7 +295,6 @@ const app = {
   rematchReady: new Set(),
   pendingRemoveColor: null,
   pendingLeaveColor: null,
-  pendingRenameColor: null,
   hasRolledOnce: (() => {
     try {
       return localStorage.getItem(STORAGE_ROLLED_ONCE) === '1';
@@ -1560,20 +1553,6 @@ function handleOwnerMessage(from, msg) {
     return;
   }
 
-  if (msg.type === 'RENAME_SEAT' && (app.state.phase === 'lobby' || app.state.phase === 'playing')) {
-    const color = msg.color;
-    if (!COLORS.includes(color)) return;
-    const seat = app.state.seats[color];
-    if (!seat || seat.type !== 'human' || seat.ownerId !== from) return;
-    const nextLabel = sanitizeSeatLabel(msg.label);
-    if ((seat.label || '') === nextLabel) return;
-    seat.label = nextLabel;
-    app.state.seq += 1;
-    broadcastState();
-    renderAll();
-    return;
-  }
-
   if (msg.type === 'REMATCH' && app.state.phase === 'finished') {
     const color = COLORS.find((c) => app.state.seats[c].type === 'human' && app.state.seats[c].ownerId === from);
     if (!color) return;
@@ -2407,11 +2386,8 @@ function renderLobbyPanel() {
   for (const color of COLORS) {
     const meta = COLOR_META[color];
     const seat = app.state.seats[color];
-    const canRename =
-      seat.type !== 'empty' &&
-      (isHost || (seat.type === 'human' && seat.ownerId === app.me.id));
     const seatLabel = sanitizeSeatLabel(seat.label);
-    const identityKey = `${isHost ? 1 : 0}:${seat.type}:${seat.ownerId || ''}:${seat.botStyle || ''}:${seatLabel}:${canRename ? 1 : 0}:${seatsLocked ? 1 : 0}:${botsOn ? 1 : 0}:${app.mode}:${app.theme}:${mySeatColor || ''}:${participantsKey}`;
+    const identityKey = `${isHost ? 1 : 0}:${seat.type}:${seat.ownerId || ''}:${seat.botStyle || ''}:${seatLabel}:${seatsLocked ? 1 : 0}:${botsOn ? 1 : 0}:${app.mode}:${app.theme}:${mySeatColor || ''}:${participantsKey}`;
     const prevRow = existingRows.get(color);
     if (prevRow && prevRow.dataset.identity === identityKey) {
       continue;
@@ -2464,24 +2440,6 @@ function renderLobbyPanel() {
       sub.appendChild(avSlot);
       sub.appendChild(nmSlot);
       row.appendChild(sub);
-    }
-
-    if (canRename) {
-      const editBtn = document.createElement('button');
-      editBtn.type = 'button';
-      editBtn.className = 'seat-edit-pill';
-      editBtn.id = `seat-edit-${color}`;
-      editBtn.textContent = 'Edit';
-      editBtn.setAttribute('aria-label', `Rename ${getSeatName(color)}`);
-      editBtn.addEventListener('click', () => {
-        app.pendingRenameColor = color;
-        dom.renameTitle.textContent = `Edit ${COLOR_META[color].name} name`;
-        dom.renameInput.value = sanitizeSeatLabel(app.state.seats[color]?.label);
-        dom.renameDialog.showModal();
-        dom.renameInput.focus();
-        dom.renameInput.select?.();
-      });
-      head.appendChild(editBtn);
     }
 
     const actions = document.createElement('div');
@@ -2800,15 +2758,12 @@ function renderPlayersList() {
       app.state.phase === 'playing' &&
       rankIdx === -1 &&
       isMe;
-    const showEditBtn =
-      seat.type !== 'empty' &&
-      (isAuthority() || isMe);
     const canReclaim =
       app.state.phase === 'playing' &&
       seat.type === 'bot' &&
       seat.replacedOwnerId === app.me.id;
     const seatLabel = sanitizeSeatLabel(seat.label);
-    const identityKey = `${seat.type}:${seat.ownerId || ''}:${seat.replacedOwnerId || ''}:${seat.botStyle || ''}:${seatLabel}:${app.mode}:${app.theme}:${isOffline ? 1 : 0}:${showBotBtn ? 1 : 0}:${showHandToBot ? 1 : 0}:${canReclaim ? 1 : 0}:${showRemoveBtn ? 1 : 0}:${showLeaveBtn ? 1 : 0}:${showEditBtn ? 1 : 0}`;
+    const identityKey = `${seat.type}:${seat.ownerId || ''}:${seat.replacedOwnerId || ''}:${seat.botStyle || ''}:${seatLabel}:${app.mode}:${app.theme}:${isOffline ? 1 : 0}:${showBotBtn ? 1 : 0}:${showHandToBot ? 1 : 0}:${canReclaim ? 1 : 0}:${showRemoveBtn ? 1 : 0}:${showLeaveBtn ? 1 : 0}`;
 
     let li = existing.get(color);
     if (!li || li.dataset.identity !== identityKey) {
@@ -2876,22 +2831,6 @@ function renderPlayersList() {
       li.appendChild(body);
 
       const actionButtons = [];
-      if (showEditBtn) {
-        const editBtn = document.createElement('button');
-        editBtn.type = 'button';
-        editBtn.className = 'seat-action-btn player-replace-btn';
-        editBtn.textContent = 'Edit';
-        editBtn.setAttribute('aria-label', `Rename ${getSeatName(color)}`);
-        editBtn.addEventListener('click', () => {
-          app.pendingRenameColor = color;
-          dom.renameTitle.textContent = `Edit ${COLOR_META[color].name} name`;
-          dom.renameInput.value = sanitizeSeatLabel(app.state.seats[color]?.label);
-          dom.renameDialog.showModal();
-          dom.renameInput.focus();
-          dom.renameInput.select?.();
-        });
-        actionButtons.push(editBtn);
-      }
       if (showRemoveBtn) {
         const removeBtn = document.createElement('button');
         removeBtn.type = 'button';
@@ -3320,30 +3259,6 @@ dom.btnLeaveYes.addEventListener('click', () => {
     executeRemovePlayer(color, { reason: 'left' });
   }
 });
-dom.btnRenameCancel.addEventListener('click', () => {
-  app.pendingRenameColor = null;
-  dom.renameDialog.close();
-});
-dom.renameForm.addEventListener('submit', (event) => {
-  event.preventDefault();
-  const color = app.pendingRenameColor;
-  app.pendingRenameColor = null;
-  const nextLabel = sanitizeSeatLabel(dom.renameInput.value);
-  dom.renameDialog.close();
-  if (!color || !COLORS.includes(color)) return;
-  const seat = app.state.seats[color];
-  if (!seat || seat.type === 'empty') return;
-  if (app.mode === 'f4t' && !isAuthority()) {
-    const ownerId = findOwnerId();
-    if (ownerId) bridge.sendTcp(ownerId, { type: 'RENAME_SEAT', color, label: nextLabel });
-    return;
-  }
-  if ((seat.label || '') === nextLabel) return;
-  seat.label = nextLabel;
-  app.state.seq += 1;
-  broadcastState();
-  renderAll();
-});
 dom.btnRematch.addEventListener('click', () => {
   const ownerId = findOwnerId();
   const mine = COLORS.find((c) => app.state.seats[c].ownerId === app.me.id);
@@ -3725,7 +3640,7 @@ dom.btnVictoryClose.addEventListener('click', () => {
 });
 
 // Close dialogs when clicking backdrop
-for (const dlg of [dom.rulesDialog, dom.settingsDialog, dom.victoryDialog, dom.confirmLobbyDialog, dom.removeDialog, dom.leaveDialog, dom.renameDialog]) {
+for (const dlg of [dom.rulesDialog, dom.settingsDialog, dom.victoryDialog, dom.confirmLobbyDialog, dom.removeDialog, dom.leaveDialog]) {
   dlg.addEventListener('click', (event) => {
     if (event.target === dlg && event.detail !== 0) {
       dlg.close();
@@ -3736,7 +3651,7 @@ for (const dlg of [dom.rulesDialog, dom.settingsDialog, dom.victoryDialog, dom.c
 // Keyboard shortcuts (Space/R to roll, 1-4 to pick legal token)
 window.addEventListener('keydown', (event) => {
   if (app.displayMode === DISPLAY_MODE.MINIMIZED) return;
-  if (dom.rulesDialog.open || dom.settingsDialog.open || dom.victoryDialog.open || dom.confirmLobbyDialog.open || dom.removeDialog.open || dom.leaveDialog.open || dom.renameDialog.open) return;
+  if (dom.rulesDialog.open || dom.settingsDialog.open || dom.victoryDialog.open || dom.confirmLobbyDialog.open || dom.removeDialog.open || dom.leaveDialog.open) return;
   const tag = event.target ? event.target.tagName : '';
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
 

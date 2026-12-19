@@ -279,13 +279,9 @@ test('a guest can ask for a rematch, and the host sees who is ready', async () =
   assert.equal(app.sync().state.phase, 'playing');
 });
 
-test('a guest can rename their own seat in the lobby and leave mid-match', async () => {
+test('a guest can leave mid-match, and nobody can make another player leave', async () => {
   const app = await boot({ me: 'host', role: 'OWNER' });
   app.people('host', 'bo');
-  app.message('stranger', { type: 'RENAME_SEAT', color: 'saffron', label: 'Intruder' });
-  assert.equal(app.sync().state.seats.saffron.label, '');
-  app.message('bo', { type: 'RENAME_SEAT', color: 'saffron', label: '  Bobo  ' });
-  assert.equal(app.sync().state.seats.saffron.label, 'Bobo');
   app.click('btn-start');
   assert.equal(app.sync().state.phase, 'playing');
   app.message('stranger', { type: 'LEAVE_MATCH', color: 'saffron' });
@@ -294,6 +290,5 @@ test('a guest can rename their own seat in the lobby and leave mid-match', async
   const end = app.sync().state;
   assert.equal(end.phase, 'finished');
   assert.deepEqual(end.rankings, ['ruby']);
-  assert.equal(end.seats.saffron.label, '');
-  assert.equal(end.lastEvent.message, 'Bobo left. Red wins the match.');
+  assert.equal(end.lastEvent.message, 'Yellow left. Red wins the match.');
 });
