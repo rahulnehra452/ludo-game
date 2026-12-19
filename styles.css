@@ -2596,55 +2596,126 @@ body.is-minimized .app-shell {
 
 /* Mobile state (< 640px) */
 @media (max-width: 639px) {
-  .volume-slider {
+  .volume-slider,
+  .tool-label,
+  .mode-badge,
+  .conn-status {
     display: none;
   }
 
   .app-shell {
-    padding: 8px;
-    gap: 8px;
+    padding: 6px;
+    gap: 6px;
   }
 
   .app-header {
+    flex-wrap: nowrap;
     gap: 6px;
     padding-bottom: 5px;
+  }
+
+  .brand-icon {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+  }
+
+  .brand-text {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .app-title {
+    font-size: 0.94rem;
+    white-space: nowrap;
+  }
+
+  .header-actions {
+    flex-wrap: nowrap;
+    gap: 4px;
+    flex-shrink: 0;
   }
 
   .tool-btn {
     min-height: 28px;
     min-width: 28px;
-    padding: 0 7px;
+    padding: 0;
   }
 
-  .tool-label {
-    font-size: 0.72rem;
+  .app-main {
+    gap: 8px;
   }
 
   .board-fit {
-    height: min(400px, calc(100vw - 20px));
+    height: min(400px, calc(100vw - 12px));
   }
 
   .board-frame {
-    padding: 6px;
-    border-radius: 12px;
+    padding: 4px;
+    border-radius: 10px;
+  }
+
+  body[data-phase='playing'] .board-caption {
+    display: none;
   }
 
   .table-rail {
     grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
+    gap: 8px;
   }
 
   .rail-card {
-    padding: 12px;
+    padding: 10px;
+    gap: 8px;
   }
 
   .rail-card--compact {
     padding: 0;
   }
 
+  .roll-btn {
+    min-height: 52px;
+    padding: 6px 12px;
+  }
+
+  .reactions-row {
+    gap: 5px;
+  }
+
+  .react-btn {
+    min-height: 32px;
+    padding: 0 6px;
+    font-size: 0.74rem;
+  }
+
+  .player-item {
+    padding: 7px 9px;
+  }
+
   .preset-btn {
     padding: 0 4px;
     font-size: 0.74rem;
+  }
+
+  /* Avoid duplicating the Players panel vertically on phones during live play */
+  body[data-phase='playing'] .app-footer.players-bottom-bar {
+    display: none;
+  }
+
+  .app-footer.players-bottom-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    justify-content: flex-start;
+    gap: 6px;
+    padding: 6px 2px 2px;
+  }
+
+  .bottom-player-pill {
+    flex: 0 0 auto;
+    max-width: 170px;
+    font-size: 0.72rem;
+    padding: 2px 8px 2px 4px;
   }
 }
 

@@ -34,10 +34,10 @@ import {
   getTotalRollHistogram,
   computeMatchAwards,
   activeSeatColors,
-} from './ludo-engine.js?v=20261219j';
-import { createBoardRenderer } from './ui-board.js?v=20261219j';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261219j';
-import { createSoundEngine } from './sound.js?v=20261219j';
+} from './ludo-engine.js?v=20261219k';
+import { createBoardRenderer } from './ui-board.js?v=20261219k';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261219k';
+import { createSoundEngine } from './sound.js?v=20261219k';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -2727,9 +2727,14 @@ function renderTurnCard() {
     dom.rollSecondary.textContent = myTurn ? 'Select a ringed token on the board' : 'Waiting for move';
   } else if (canRoll) {
     dom.rollPrimary.textContent = 'Roll Die';
+    const isTouchOrNarrow =
+      Boolean(window.matchMedia?.('(pointer: coarse)')?.matches) ||
+      (typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 640);
     dom.rollSecondary.textContent = app.state.consecutiveSixes > 0
       ? `Streak: ${app.state.consecutiveSixes} six${app.state.consecutiveSixes === 1 ? '' : 'es'}`
-      : 'Press Space or tap';
+      : isTouchOrNarrow
+        ? 'Tap to roll'
+        : 'Press Space or tap';
   } else {
     dom.rollPrimary.textContent = seat.type === 'bot' ? 'Bot Turn' : 'Waiting';
     dom.rollSecondary.textContent = app.ownerMissing ? 'Host disconnected' : 'Next turn coming up';
