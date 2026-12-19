@@ -155,6 +155,13 @@ test('Free4Talk bridge handshake, message routing, and local aliases', () => {
   assert.ok(!iframe.srcdoc.includes('<script>'));
 
   bridge.destroy();
+
+  // Supports apex https://free4talk.com parent origin via referrer when hosted on GitHub Pages.
+  installDomGlobals({ hostname: 'rahulnehra452.github.io', origin: 'https://rahulnehra452.github.io', search: '' });
+  globalThis.document.referrer = 'https://free4talk.com/room/akaee';
+  const apexBridge = createFree4TalkBridge({});
+  assert.equal(apexBridge.getParentOrigin(), 'https://free4talk.com');
+  apexBridge.destroy();
 });
 
 test('Sound engine master volume, mute suspension, and fetch retry', async () => {

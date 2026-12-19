@@ -52,9 +52,10 @@ const ALLOWED_STYLE_KEYS = [
 ];
 
 const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0', '::1', '[::1]']);
+const ALLOWED_F4T_ORIGINS = new Set(['https://www.free4talk.com', 'https://free4talk.com']);
 
 function resolveParentOrigin() {
-  const { hostname, origin, search } = window.location;
+  const { hostname, origin, search, ancestorOrigins } = window.location;
   const isLocalHost = LOCAL_HOSTNAMES.has(hostname);
   if (isLocalHost) {
     if (origin === 'http://localhost:3456') {
@@ -63,6 +64,18 @@ function resolveParentOrigin() {
     const params = new URLSearchParams(search);
     if (params.get('f4t-dev') === '1') {
       return origin;
+    }
+  }
+  const ancestorOrigin = ancestorOrigins && ancestorOrigins.length > 0 ? ancestorOrigins[0] : '';
+  if (ALLOWED_F4T_ORIGINS.has(ancestorOrigin)) {
+    return ancestorOrigin;
+  }
+  if (typeof document !== 'undefined' && document.referrer) {
+    try {
+      const refOrigin = new URL(document.referrer).origin;
+      if (ALLOWED_F4T_ORIGINS.has(refOrigin)) return refOrigin;
+    } catch {
+      // Ignore malformed referrer.
     }
   }
   return 'https://www.free4talk.com';
