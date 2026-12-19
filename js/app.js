@@ -10,8 +10,6 @@ import {
   DEFAULT_RULES,
   FINISH_POS,
   TOKENS_PER_PLAYER,
-  BOT_STYLES,
-  BOT_STYLE_LABELS,
   DICE_MODE_LABELS,
   TEAM_PARTNER,
   MAX_CHARGE,
@@ -2197,34 +2195,14 @@ function renderLobbyPanel() {
     title.textContent = meta.name;
     head.appendChild(title);
 
-    if (isHost && seat.type === 'bot') {
-      const styleSelect = document.createElement('select');
-      styleSelect.className = 'bot-style-pill';
-      styleSelect.id = `bot-style-${color}`;
-      styleSelect.setAttribute('aria-label', `${meta.name} bot style`);
-      for (const st of BOT_STYLES) {
-        styleSelect.add(new Option(BOT_STYLE_LABELS[st], st));
-      }
-      styleSelect.value = seat.botStyle || 'hunter';
-      styleSelect.addEventListener('change', () => {
-        if (app.autoDefaultBotColor === color) {
-          app.autoDefaultBotColor = null;
-        }
-        seat.botStyle = styleSelect.value;
-        app.state.seq += 1;
-        broadcastState();
-        renderAll();
-        document.getElementById(`bot-style-${color}`)?.focus();
-      });
-      head.appendChild(styleSelect);
-    } else if (app.mode === 'f4t') {
+    if (app.mode === 'f4t') {
       const badge = document.createElement('span');
       badge.className = 'seat-kind-pill';
       if (seat.type === 'human') {
         badge.textContent = seat.ownerId === app.me.id ? 'You' : 'Player';
         badge.classList.add('is-human');
       } else if (seat.type === 'bot') {
-        badge.textContent = BOT_STYLE_LABELS[seat.botStyle] || 'Bot';
+        badge.textContent = 'Bot';
         badge.classList.add('is-bot');
       } else {
         badge.textContent = 'Empty';
@@ -2447,13 +2425,12 @@ function renderTurnCard() {
   if (isFinished) {
     dom.turnMeta.textContent = 'Final board state';
   } else if (seat.type === 'bot') {
-    const style = BOT_STYLE_LABELS[seat.botStyle] || 'Hunter';
     dom.turnMeta.textContent =
       app.state.turnPhase === 'roll'
-        ? `${style} bot is rolling`
+        ? 'Rolling...'
         : app.state.turnPhase === 'choose_die'
-          ? `${style} bot is picking a die`
-          : `${style} bot is moving`;
+          ? 'Picking a die...'
+          : 'Moving...';
   } else if (app.state.turnPhase === 'roll') {
     dom.turnMeta.textContent = myTurn ? 'Your turn to roll' : 'Waiting for roll';
   } else if (app.state.turnPhase === 'choose_die') {
@@ -2596,10 +2573,11 @@ function renderPlayersList() {
       !presentIds.has(seat.ownerId);
     const showBotBtn = isOffline && isAuthority();
     const showHandToBot =
+      app.mode === 'f4t' &&
       app.state.phase === 'playing' &&
       !showBotBtn &&
       seat.type === 'human' &&
-      (app.mode === 'f4t' ? seat.ownerId === app.me.id : true);
+      seat.ownerId === app.me.id;
     const canReclaim =
       app.state.phase === 'playing' &&
       seat.type === 'bot' &&
@@ -2641,13 +2619,6 @@ function renderPlayersList() {
         nm.className = 'player-label';
         nm.textContent = seatDisplayName(color);
         nameRow.appendChild(nm);
-      }
-
-      if (seat.type === 'bot') {
-        const stPill = document.createElement('span');
-        stPill.className = 'player-style-pill';
-        stPill.textContent = BOT_STYLE_LABELS[seat.botStyle] || 'Hunter';
-        nameRow.appendChild(stPill);
       }
 
       if (isOffline) {
