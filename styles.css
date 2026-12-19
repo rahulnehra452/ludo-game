@@ -193,12 +193,12 @@ input:disabled {
 }
 
 .app-shell {
-  max-width: 1180px;
+  max-width: 1220px;
   margin: 0 auto;
-  padding: clamp(10px, 2vw, 22px);
+  padding: clamp(6px, 1.2vw, 14px);
   display: flex;
   flex-direction: column;
-  gap: clamp(12px, 1.8vw, 18px);
+  gap: clamp(6px, 1vw, 12px);
   height: 100dvh;
   overflow: hidden;
 }
@@ -208,9 +208,9 @@ input:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
-  padding-bottom: 10px;
+  padding-bottom: 6px;
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
@@ -317,9 +317,9 @@ input:disabled {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 44px;
-  min-width: 44px;
-  padding: 0 12px;
+  min-height: 38px;
+  min-width: 38px;
+  padding: 0 11px;
   border-radius: var(--radius-btn);
   border: 1px solid var(--border-strong);
   background: var(--bg-panel);
@@ -397,9 +397,9 @@ input:disabled {
 /* Main Desktop Layout: Static Adaptive Board + Scrollable Control Rail */
 .app-main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 372px;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 384px);
   grid-template-rows: minmax(0, 1fr);
-  gap: clamp(14px, 2.2vw, 24px);
+  gap: clamp(10px, 1.8vw, 20px);
   align-items: stretch;
   flex: 1;
   min-height: 0;
@@ -411,7 +411,7 @@ input:disabled {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 6px;
   height: 100%;
   min-width: 0;
   min-height: 0;
@@ -1354,14 +1354,15 @@ input:disabled {
 
 /* Lobby Presets & Quick Setup Sidebar */
 .lobby-card {
-  gap: 8px;
+  gap: 6px;
+  padding: 11px 12px;
 }
 
 .lobby-mode-step,
 .lobby-setup-step {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 7px;
 }
 
 .mode-choice-list {
@@ -1563,8 +1564,8 @@ input:disabled {
 .seat-setup-row {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 7px 8px;
+  gap: 4px;
+  padding: 6px 7px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border-subtle);
   border-top: 3px solid var(--seat-accent, var(--border-strong));
@@ -1576,6 +1577,22 @@ input:disabled {
 .seat-setup-row--emerald { --seat-accent: var(--emerald-solid); order: 2; }
 .seat-setup-row--sapphire { --seat-accent: var(--sapphire-solid); order: 3; }
 .seat-setup-row--saffron { --seat-accent: var(--saffron-deep); order: 4; }
+
+/* Mirror 2x2 seat cards to match POV board rotation (active player always bottom-left, order: 3) */
+.seats-setup-list[data-pov-rot='1'] .seat-setup-row--sapphire { order: 1; }
+.seats-setup-list[data-pov-rot='1'] .seat-setup-row--ruby { order: 2; }
+.seats-setup-list[data-pov-rot='1'] .seat-setup-row--saffron { order: 3; }
+.seats-setup-list[data-pov-rot='1'] .seat-setup-row--emerald { order: 4; }
+
+.seats-setup-list[data-pov-rot='2'] .seat-setup-row--saffron { order: 1; }
+.seats-setup-list[data-pov-rot='2'] .seat-setup-row--sapphire { order: 2; }
+.seats-setup-list[data-pov-rot='2'] .seat-setup-row--emerald { order: 3; }
+.seats-setup-list[data-pov-rot='2'] .seat-setup-row--ruby { order: 4; }
+
+.seats-setup-list[data-pov-rot='3'] .seat-setup-row--emerald { order: 1; }
+.seats-setup-list[data-pov-rot='3'] .seat-setup-row--saffron { order: 2; }
+.seats-setup-list[data-pov-rot='3'] .seat-setup-row--ruby { order: 3; }
+.seats-setup-list[data-pov-rot='3'] .seat-setup-row--sapphire { order: 4; }
 
 .seat-setup-row.is-empty {
   border-style: dashed;
@@ -1872,12 +1889,19 @@ details[open] > .rail-details-summary::after {
 }
 
 .lobby-footer {
-  padding-top: 4px;
+  position: sticky;
+  bottom: -12px;
+  margin: 0 -12px -11px;
+  padding: 8px 12px 11px;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+  z-index: 2;
 }
 
 .start-cta-btn {
-  min-height: 44px;
-  font-size: 0.96rem;
+  min-height: 40px;
+  font-size: 0.94rem;
   letter-spacing: 0.01em;
 }
 
@@ -2138,18 +2162,93 @@ body.is-minimized .app-shell {
   height: 30px;
 }
 
-/* Footer */
-.app-footer {
-  padding-top: 8px;
+/* Bottom Seated Players Bar (replaces disclaimer footer) */
+.app-footer.players-bottom-bar {
+  padding: 6px 0 0;
   border-top: 1px solid var(--border-subtle);
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
-.footer-note {
-  margin: 0;
-  font-size: 0.8rem;
+.bottom-player-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px 3px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-panel);
+  color: var(--ink-primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  min-width: 0;
+  max-width: 220px;
+}
+
+.bottom-player-pill.is-me {
+  border-color: var(--border-strong);
+}
+
+.bottom-player-pill.is-active {
+  border-width: 2px;
+  border-color: var(--pill-accent, var(--accent-solid));
+  box-shadow: 0 1px 4px rgba(16, 24, 36, 0.14);
+}
+
+.bottom-player-pill--ruby { --pill-accent: var(--ruby-solid); }
+.bottom-player-pill--emerald { --pill-accent: var(--emerald-solid); }
+.bottom-player-pill--saffron { --pill-accent: var(--saffron-deep); }
+.bottom-player-pill--sapphire { --pill-accent: var(--sapphire-solid); }
+
+.bottom-player-pill .seat-emblem {
+  width: 20px;
+  height: 20px;
+}
+
+.bottom-player-pill .seat-emblem svg {
+  width: 10px;
+  height: 10px;
+}
+
+.bottom-bar-avatar {
+  width: 20px;
+  height: 20px;
+}
+
+.bottom-bar-avatar iframe {
+  width: 20px;
+  height: 20px;
+}
+
+.bottom-bar-name {
+  max-width: 112px;
+  height: 18px;
+}
+
+.bottom-bar-name iframe {
+  width: 112px;
+  height: 18px;
+}
+
+.bottom-bar-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bottom-bar-meta {
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--bg-sunken);
   color: var(--ink-secondary);
-  text-align: center;
+  font-size: 0.7rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
 /* Native accessible dialogs */

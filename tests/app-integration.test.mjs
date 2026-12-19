@@ -805,3 +805,86 @@ test('Local standalone 2-step lobby hides bots in Play with Friends flow', async
   assert.equal(modeStep.hidden, false);
   assert.equal(setupStep.hidden, true);
 });
+
+test('POV bottom-left board orientation, You (Host) dropdown label, and bottom player strip', async () => {
+  const { win, parentWin } = installDomGlobals({
+    hostname: 'localhost',
+    origin: 'http://localhost:8080',
+    search: '?f4t-dev=1',
+  });
+
+  const byId = new Map();
+  const makeAppNode = (tag, ns = null) => {
+    const node = createMockNode(tag, ns);
+    node.options = [];
+    node.open = false;
+    node.disabled = false;
+    node.hidden = false;
+    node.checked = false;
+    node.value = '';
+    node.focus = () => {};
+    node.scrollTo = () => {};
+    node.close = () => { node.open = false; };
+    node.showModal = () => { node.open = true; };
+    node.prepend = (child) => { node.children.unshift(child); child.parentElement = node; return child; };
+    node.insertBefore = (child, ref) => {
+      const refIdx = ref ? node.children.indexOf(ref) : -1;
+      if (refIdx === -1) node.children.push(child);
+      else node.children.splice(refIdx, 0, child);
+      child.parentElement = node;
+      return child;
+    };
+    node.replaceChild = (next, prev) => {
+      const idx = node.children.indexOf(prev);
+      if (idx !== -1) node.children[idx] = next;
+      return prev;
+    };
+    node.add = (opt) => { node.options.push(opt); node.children.push(opt); };
+    node.querySelectorAll = () => [];
+    node.querySelector = () => null;
+    let currentId = '';
+    Object.defineProperty(node, 'id', {
+      get() { return currentId; },
+      set(val) { currentId = String(val); if (currentId) byId.set(currentId, node); },
+    });
+    return node;
+  };
+
+  globalThis.Option = class { constructor(t, v) { this.text = t; this.value = v; } };
+  globalThis.document.createElement = (tag) => makeAppNode(tag);
+  globalThis.document.createElementNS = (ns, tag) => makeAppNode(tag, ns);
+  globalThis.document.documentElement = makeAppNode('html');
+  globalThis.document.body = makeAppNode('body');
+  globalThis.document.getElementById = (id) => {
+    if (!byId.has(id)) {
+      const el = makeAppNode('div');
+      el.id = id;
+    }
+    return byId.get(id);
+  };
+  win.scrollTo = () => {};
+  win.setInterval = globalThis.setInterval.bind(globalThis);
+  win.clearInterval = globalThis.clearInterval.bind(globalThis);
+
+  await import('../js/app.js?t=pov-and-bottom-bar');
+
+  // Host receives ME before PARTICIPANT_LIST: Ruby dropdown must still label them "You (Host)".
+  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'ME', data: { id: 'host-p', role: ROLE.OWNER } } });
+  const rubySelect = globalThis.document.getElementById('seat-select-ruby');
+  assert.ok(rubySelect.options.some((o) => o.value === 'p:host-p' && o.text === 'You (Host)'));
+  assert.ok(!rubySelect.options.some((o) => o.text === 'Seated Guest'));
+
+  // Host sits in Ruby -> POV rotation must be 3 (Ruby placed at bottom-left).
+  assert.equal(globalThis.document.getElementById('lobby-seats').dataset.povRot, '3');
+
+  // Bottom players bar renders active seats.
+  const bottomBar = globalThis.document.getElementById('bottom-players-bar');
+  assert.equal(bottomBar.hidden, false);
+  assert.ok(bottomBar.children.length >= 1);
+
+  // Moving host to Green (emerald) rotates POV to 2 (Green placed at bottom-left).
+  const emeraldSelect = globalThis.document.getElementById('seat-select-emerald');
+  emeraldSelect.value = 'p:host-p';
+  emeraldSelect.dispatchEvent('change');
+  assert.equal(globalThis.document.getElementById('lobby-seats').dataset.povRot, '2');
+});

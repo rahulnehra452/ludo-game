@@ -208,6 +208,7 @@ const dom = {
   lobbyError: document.getElementById('lobby-error'),
   lobbyStats: document.getElementById('lobby-stats'),
   btnStart: document.getElementById('btn-start'),
+  bottomPlayersBar: document.getElementById('bottom-players-bar'),
   playersPanel: document.getElementById('players-panel'),
   playerList: document.getElementById('player-list'),
   roomRosterPanel: document.getElementById('room-roster-panel'),
@@ -272,6 +273,7 @@ const app = {
   lastNoticeAction: null,
   theme: 'light',
   boardRotation: 0,
+  rotationOffset: 0,
   localMatchType: 'pass',
   localLobbyStep: 'mode', // 'mode' | 'setup'
   autoDefaultBotColor: null,
@@ -438,7 +440,7 @@ function updateToolbarButtons() {
   const volPct = Math.round(sound.getVolume() * 100);
   if (dom.soundVolume) dom.soundVolume.value = String(volPct);
   if (dom.setTheme) dom.setTheme.value = app.theme;
-  if (dom.setRotation) dom.setRotation.value = String(app.boardRotation);
+  if (dom.setRotation) dom.setRotation.value = String(getEffectiveBoardRotation());
   if (dom.setMuted) dom.setMuted.checked = userMuted;
   if (dom.setVolume) dom.setVolume.value = String(volPct);
   if (dom.setVolumeVal) dom.setVolumeVal.textContent = `${volPct}%`;
@@ -842,6 +844,32 @@ function showLobbyError(msg) {
   }
   dom.lobbyError.textContent = msg;
   dom.lobbyError.hidden = false;
+}
+
+const POV_BASE_ROTATION = {
+  ruby: 3,
+  emerald: 2,
+  saffron: 1,
+  sapphire: 0,
+};
+
+function getPovColor() {
+  if (app.mode === 'f4t') {
+    const mine = COLORS.find((c) => {
+      const s = app.state.seats[c];
+      return (s.type === 'human' && s.ownerId === app.me.id) || s.replacedOwnerId === app.me.id;
+    });
+    if (mine) return mine;
+  } else {
+    const firstHuman = COLORS.find((c) => app.state.seats[c].type === 'human');
+    if (firstHuman) return firstHuman;
+  }
+  return 'ruby';
+}
+
+function getEffectiveBoardRotation() {
+  const base = POV_BASE_ROTATION[getPovColor()] ?? 3;
+  return (((base + app.rotationOffset) % 4) + 4) % 4;
 }
 
 function shortCornerSeatLabel(color) {
@@ -2300,16 +2328,21 @@ function renderLobbyPanel() {
       select.add(new Option('Bot', 'bot'));
 
       let guestNum = 0;
+      let hasMe = false;
       app.participants.forEach((p) => {
         const isMe = p.id === app.me.id;
-        if (!isMe) guestNum += 1;
+        if (isMe) hasMe = true;
+        else guestNum += 1;
         const label = isMe ? 'You (Host)' : `Guest ${guestNum}`;
         select.add(new Option(label, `p:${p.id}`));
       });
+      if (!hasMe && app.me.id) {
+        select.add(new Option('You (Host)', `p:${app.me.id}`));
+      }
       if (seat.type === 'human' && seat.ownerId) {
         const val = `p:${seat.ownerId}`;
         if (![...select.options].some((o) => o.value === val)) {
-          select.add(new Option('Seated Guest', val));
+          select.add(new Option(seat.ownerId === app.me.id ? 'You (Host)' : 'Seated Guest', val));
         }
         select.value = val;
       } else {
@@ -2378,6 +2411,10 @@ function renderLobbyPanel() {
     } else {
       dom.lobbySeats.appendChild(row);
     }
+  }
+
+  if (dom.lobbySeats?.dataset) {
+    dom.lobbySeats.dataset.povRot = String(getEffectiveBoardRotation());
   }
 
   const activeCount = activeSeatColors(app.state).length;
@@ -2943,6 +2980,105 @@ function renderMinimized() {
   dom.minDie.innerHTML = renderDieSvg(app.state.dice || 0);
 }
 
+function renderBottomPlayersBar() {
+  const bar = dom.bottomPlayersBar;
+  if (!bar) return;
+
+  if (app.mode === 'connecting') {
+    bar.hidden = true;
+    bar.innerHTML = '';
+    return;
+  }
+
+  const active = activeSeatColors(app.state);
+  const colorsToShow = active.length > 0 ? active : COLORS;
+  const isPlaying = app.state.phase === 'playing' || app.state.phase === 'finished';
+  const totalTokens = getFormatTokenCount(app.state);
+  const isRush = app.state.rules?.matchFormat === 'rush';
+  const povColor = getPovColor();
+
+  bar.hidden = false;
+  const existing = new Map();
+  for (const el of [...bar.children]) {
+    if (el.dataset?.color) existing.set(el.dataset.color, el);
+  }
+  const showSet = new Set(colorsToShow);
+  for (const [c, el] of existing.entries()) {
+    if (!showSet.has(c)) el.remove();
+  }
+
+  colorsToShow.forEach((color, idx) => {
+    const seat = app.state.seats[color];
+    const meta = COLOR_META[color];
+    const isMe = app.mode === 'f4t'
+      ? seat.type === 'human' && seat.ownerId === app.me.id
+      : color === povColor && seat.type === 'human';
+    const isCurrent = app.state.phase === 'playing' && app.state.currentColor === color;
+    const identityKey = `${seat.type}:${seat.ownerId || ''}:${app.mode}:${app.theme}:${isMe ? 1 : 0}`;
+
+    let pill = existing.get(color);
+    if (!pill || pill.dataset.identity !== identityKey) {
+      if (pill) pill.remove();
+      pill = document.createElement('div');
+      pill.dataset.color = color;
+      pill.dataset.identity = identityKey;
+
+      const emblem = document.createElement('span');
+      emblem.className = `seat-emblem seat-emblem--${color}`;
+      emblem.setAttribute('aria-hidden', 'true');
+      emblem.innerHTML = renderShapeSvg(meta.shape);
+      pill.appendChild(emblem);
+
+      if (seat.type === 'human' && app.mode === 'f4t' && seat.ownerId) {
+        const av = document.createElement('span');
+        av.className = 'player-avatar-slot bottom-bar-avatar';
+        av.appendChild(getProfileElement('avatar', seat.ownerId, 'bar'));
+        pill.appendChild(av);
+
+        const nm = document.createElement('span');
+        nm.className = 'player-name-slot bottom-bar-name';
+        nm.appendChild(getProfileElement('name', seat.ownerId, 'bar'));
+        pill.appendChild(nm);
+      } else {
+        const nm = document.createElement('span');
+        nm.className = 'bottom-bar-label';
+        nm.textContent = seatDisplayName(color);
+        pill.appendChild(nm);
+      }
+
+      const metaTag = document.createElement('span');
+      metaTag.className = 'bottom-bar-meta';
+      pill.appendChild(metaTag);
+    }
+
+    pill.className = `bottom-player-pill bottom-player-pill--${color}${isCurrent ? ' is-active' : ''}${isMe ? ' is-me' : ''}`;
+    const metaTag = pill.querySelector?.('.bottom-bar-meta');
+    if (metaTag) {
+      if (isPlaying) {
+        const rankIdx = app.state.rankings.indexOf(color);
+        if (rankIdx !== -1) {
+          metaTag.textContent = `#${rankIdx + 1}`;
+        } else if (isRush) {
+          metaTag.textContent = `${app.state.telemetry?.score?.[color] || 0}p`;
+        } else {
+          metaTag.textContent = `${getFinishedTokenCount(app.state, color)}/${totalTokens}`;
+        }
+        metaTag.hidden = false;
+      } else if (isMe) {
+        metaTag.textContent = 'You';
+        metaTag.hidden = false;
+      } else {
+        metaTag.textContent = '';
+        metaTag.hidden = true;
+      }
+    }
+
+    if (bar.children[idx] !== pill) {
+      bar.insertBefore(pill, bar.children[idx] || null);
+    }
+  });
+}
+
 function renderAll() {
   const isConnecting = app.mode === 'connecting';
   const isLobby = app.state.phase === 'lobby';
@@ -2952,6 +3088,12 @@ function renderAll() {
     document.body.dataset.phase = isConnecting ? 'connecting' : app.state.phase;
     document.body.dataset.mode = app.mode;
   }
+
+  const effectiveRot = getEffectiveBoardRotation();
+  if (board.getRotation() !== effectiveRot) {
+    board.setRotation(effectiveRot);
+  }
+  app.boardRotation = effectiveRot;
 
   dom.loadingPanel.hidden = !isConnecting;
   dom.lobbyPanel.hidden = isConnecting || !isLobby;
@@ -2982,20 +3124,22 @@ function renderAll() {
   if (!isConnecting) {
     if (isLobby) {
       renderLobbyPanel();
-      dom.boardCaption.textContent = 'Classic board is ready. Configure seats to start.';
+      dom.boardCaption.hidden = true;
     } else {
       renderTurnCard();
       renderPlayersList();
       renderMoveLog();
-      dom.boardCaption.textContent =
-        app.state.phase === 'finished'
-          ? `${formatWinnerHeading(app.state)} the match.`
-          : app.state.turnPhase === 'move' && isLocalUsersTurn()
-            ? 'Tap a ringed token or press keys 1 to 4 to move.'
-            : `${COLOR_META[app.state.currentColor].name} turn.`;
+      if (app.state.turnPhase === 'move' && isLocalUsersTurn()) {
+        dom.boardCaption.hidden = false;
+        dom.boardCaption.textContent = 'Tap a ringed token or press keys 1 to 4 to move.';
+      } else {
+        dom.boardCaption.hidden = true;
+      }
     }
     renderRoomRoster();
   }
+
+  renderBottomPlayersBar();
 
   const legalMoves =
     app.state.phase === 'playing' && app.state.turnPhase === 'move' && isLocalUsersTurn()
@@ -3046,9 +3190,7 @@ dom.soundVolume.addEventListener('input', () => {
 });
 
 dom.btnRotate.addEventListener('click', () => {
-  app.boardRotation = (app.boardRotation + 1) % 4;
-  board.setRotation(app.boardRotation);
-  writeStorage(STORAGE_ROTATION, String(app.boardRotation));
+  app.rotationOffset = (app.rotationOffset + 1) % 4;
   updateToolbarButtons();
   renderAll();
 });
@@ -3093,9 +3235,8 @@ dom.setTheme.addEventListener('change', () => {
 dom.setRotation.addEventListener('change', () => {
   const rot = Number(dom.setRotation.value);
   if (!Number.isInteger(rot)) return;
-  app.boardRotation = ((rot % 4) + 4) % 4;
-  board.setRotation(app.boardRotation);
-  writeStorage(STORAGE_ROTATION, String(app.boardRotation));
+  const base = POV_BASE_ROTATION[getPovColor()] ?? 3;
+  app.rotationOffset = (((rot - base) % 4) + 4) % 4;
   updateToolbarButtons();
   renderAll();
 });
@@ -3124,8 +3265,7 @@ dom.btnResetPrefs.addEventListener('click', () => {
     // Ignore storage restrictions.
   }
   app.stats = { games: 0, wins: 0, captures: 0 };
-  app.boardRotation = 0;
-  board.setRotation(0);
+  app.rotationOffset = 0;
   if (isAuthority() && app.state.phase === 'lobby') {
     app.state.rules = { ...DEFAULT_RULES };
     app.state.tokens = createFreshTokens(app.state.rules.matchFormat);
@@ -3527,11 +3667,7 @@ if (Number.isFinite(savedVol)) {
   sound.setVolume(Math.max(0, Math.min(100, savedVol)) / 100);
 }
 sound.setUserMuted(readStorage(STORAGE_MUTED, 'false') === 'true');
-const savedRot = Number(readStorage(STORAGE_ROTATION, '0'));
-if (Number.isInteger(savedRot)) {
-  app.boardRotation = ((savedRot % 4) + 4) % 4;
-  board.setRotation(app.boardRotation);
-}
+app.rotationOffset = 0;
 const savedStats = readJsonStorage(STORAGE_STATS, null);
 if (savedStats && typeof savedStats === 'object') {
   app.stats = {
