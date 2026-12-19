@@ -34,10 +34,10 @@ import {
   getTotalRollHistogram,
   computeMatchAwards,
   activeSeatColors,
-} from './ludo-engine.js?v=20261219k';
-import { createBoardRenderer } from './ui-board.js?v=20261219k';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261219k';
-import { createSoundEngine } from './sound.js?v=20261219k';
+} from './ludo-engine.js?v=20261219l';
+import { createBoardRenderer } from './ui-board.js?v=20261219l';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261219l';
+import { createSoundEngine } from './sound.js?v=20261219l';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -45,6 +45,8 @@ const STORAGE_VOLUME = 'royal_ludo_volume';
 const STORAGE_ROTATION = 'royal_ludo_rotation';
 const STORAGE_RULES = 'royal_ludo_rules';
 const STORAGE_STATS = 'royal_ludo_stats';
+const STORAGE_HOST_SNAPSHOT = 'royal_ludo_host_snapshot';
+const HOST_SNAPSHOT_TTL_MS = 20 * 60 * 1000;
 
 const PIP_LAYOUTS = {
   1: [[50, 50]],
@@ -272,6 +274,10 @@ const app = {
   participants: [],
   participantsReceived: false,
   declinedAutoSeatIds: new Set(),
+  lastPresentIds: new Set(),
+  helloRetryTimers: [],
+  restoredSnapshotChecked: false,
+  browserOffline: false,
   displayMode: DISPLAY_MODE.NORMAL,
   ownerMissing: false,
   state: createCleanUiLobbyState(),
@@ -521,7 +527,89 @@ function pushLog(message) {
   }
 }
 
+function saveHostMatchSnapshot() {
+  if (!isAuthority() || app.mode !== 'f4t') return;
+  if (app.state.phase !== 'playing') {
+    clearHostMatchSnapshot();
+    return;
+  }
+  writeJsonStorage(STORAGE_HOST_SNAPSHOT, {
+    hostId: app.me.id,
+    savedAt: Date.now(),
+    sessionId: app.hostSessionId,
+    state: app.state,
+    moveHistory: app.moveHistory.slice(0, 30),
+    rushEndsAt: app.rushEndsAt || 0,
+  });
+}
+
+function clearHostMatchSnapshot() {
+  try {
+    window.localStorage.removeItem(STORAGE_HOST_SNAPSHOT);
+  } catch {
+    // Ignore storage restrictions.
+  }
+}
+
+function tryRestoreHostMatchSnapshot(hostId) {
+  if (app.restoredSnapshotChecked) return false;
+  app.restoredSnapshotChecked = true;
+  const snap = readJsonStorage(STORAGE_HOST_SNAPSHOT, null);
+  if (!snap || typeof snap !== 'object') return false;
+  if (String(snap.hostId || '') !== String(hostId)) return false;
+  if (typeof snap.savedAt !== 'number' || Date.now() - snap.savedAt > HOST_SNAPSHOT_TTL_MS) {
+    clearHostMatchSnapshot();
+    return false;
+  }
+  if (!snap.state || snap.state.phase !== 'playing' || !snap.state.seats) {
+    clearHostMatchSnapshot();
+    return false;
+  }
+  app.state = snap.state;
+  app.moveHistory = Array.isArray(snap.moveHistory) ? snap.moveHistory.slice(0, 30) : [];
+  app.botsEnabled = Boolean(snap.state.rules?.allowBots);
+  app.displayDice = snap.state.dice || 0;
+  app.rushEndsAt = Number(snap.rushEndsAt) || 0;
+  app.consecutiveTimeouts = {};
+  if (snap.state.rules?.matchFormat === 'rush' && app.rushEndsAt > Date.now()) {
+    startRushTimer(app.rushEndsAt);
+  }
+  showNotice('Resumed your active match after reconnect.', {
+    tone: 'info',
+    actionLabel: 'New Lobby',
+    onAction: performReturnToLobby,
+  });
+  return true;
+}
+
+function clearHelloRetryTimers() {
+  if (!Array.isArray(app.helloRetryTimers) || app.helloRetryTimers.length === 0) return;
+  for (const id of app.helloRetryTimers) {
+    window.clearTimeout(id);
+  }
+  app.helloRetryTimers = [];
+}
+
+function requestResyncFromOwner({ retry = true } = {}) {
+  if (app.mode !== 'f4t' || isAuthority()) return;
+  clearHelloRetryTimers();
+  const sendHello = () => {
+    if (app.mode !== 'f4t' || isAuthority() || app.ownerMissing) return;
+    const ownerId = findOwnerId();
+    if (ownerId) {
+      bridge.sendTcp(ownerId, { type: 'HELLO_REQUEST' });
+    }
+  };
+  sendHello();
+  if (retry) {
+    for (const delay of [1800, 3800, 6500]) {
+      app.helloRetryTimers.push(window.setTimeout(sendHello, delay));
+    }
+  }
+}
+
 function clearTimers() {
+  clearHelloRetryTimers();
   app.diceRollToken += 1;
   app.rollingAnim = false;
   app.guestReceivedRollStart = false;
@@ -636,7 +724,7 @@ function startGuestRollRecovery() {
     renderAll();
     const ownerId = findOwnerId();
     if (ownerId) {
-      bridge.sendTcp(ownerId, { type: 'HELLO_REQUEST' });
+      requestResyncFromOwner({ retry: false });
     }
   }, 3500);
 }
@@ -754,13 +842,15 @@ function startRushTimer(syncedRushEndsAt = 0) {
   }
 }
 
-function broadcastState() {
+function broadcastState({ forceSync = false, targetIds = null } = {}) {
   if (app.mode !== 'f4t' || !isAuthority()) return;
-  const targets = getOtherParticipants();
+  saveHostMatchSnapshot();
+  const targets = Array.isArray(targetIds) ? targetIds.filter((id) => id && id !== app.me.id) : getOtherParticipants();
   if (targets.length === 0) return;
   bridge.sendTcp(targets, {
     type: 'STATE_SYNC',
     sessionId: app.hostSessionId,
+    forceSync: Boolean(forceSync),
     state: sanitizeStateForGuest(app.state),
     history: app.moveHistory.slice(0, 30),
     turnEndsAt: app.turnDeadline > Date.now() ? app.turnDeadline : 0,
@@ -1030,9 +1120,11 @@ function pruneDepartedSeats(state) {
 
 function syncF4tPresenceAndSeats() {
   if (app.mode !== 'f4t' || !app.meReceived) return;
+  const presentIds = getPresentParticipantIds();
   if (isAuthority()) {
     let changed = false;
     let departed = false;
+    const rejoinedIds = [];
     if (app.state.phase === 'lobby') {
       departed = pruneDepartedSeats(app.state);
       changed = departed;
@@ -1042,21 +1134,46 @@ function syncF4tPresenceAndSeats() {
       if (clearDefaultBotIfMultiPlayer()) {
         changed = true;
       }
+    } else if (app.state.phase === 'playing' && app.lastPresentIds.size > 0) {
+      for (const color of COLORS) {
+        const seat = app.state.seats[color];
+        if (!seat) continue;
+        if (seat.type === 'human' && seat.ownerId && seat.ownerId !== app.me.id) {
+          if (presentIds.has(seat.ownerId) && !app.lastPresentIds.has(seat.ownerId)) {
+            app.consecutiveTimeouts[color] = 0;
+            rejoinedIds.push(seat.ownerId);
+            pushLog(`${COLOR_META[color].name} is back online.`);
+            board.showCallout(`${COLOR_META[color].name} rejoined`, 'safe');
+          }
+        } else if (seat.type === 'bot' && seat.replacedOwnerId && seat.replacedOwnerId !== app.me.id) {
+          if (presentIds.has(seat.replacedOwnerId) && !app.lastPresentIds.has(seat.replacedOwnerId)) {
+            reclaimSeatFromBot(color, seat.replacedOwnerId);
+            rejoinedIds.push(seat.replacedOwnerId);
+          }
+        }
+      }
     }
+    app.lastPresentIds = new Set(presentIds);
     if (changed) {
       app.state.seq += 1;
       if (departed) {
         pushLog('A participant left the lobby. Their seat is open.');
       }
     }
-    broadcastState();
+    if (rejoinedIds.length > 0) {
+      broadcastState({ forceSync: true, targetIds: rejoinedIds });
+    } else {
+      broadcastState();
+    }
     return;
   }
+  app.lastPresentIds = new Set(presentIds);
   if (app.me.role === ROLE.GUEST && app.participantsReceived) {
     const hasOwner = app.participants.some((p) => p.role === ROLE.OWNER);
     const wasOwnerMissing = app.ownerMissing;
     app.ownerMissing = !hasOwner;
     if (app.ownerMissing) {
+      clearHelloRetryTimers();
       clearRollRecoveryTimer();
       stopTurnTimer();
       stopRushTimer();
@@ -1075,10 +1192,7 @@ function syncF4tPresenceAndSeats() {
       );
     } else if (wasOwnerMissing) {
       showNotice('');
-      const ownerId = findOwnerId();
-      if (ownerId) {
-        bridge.sendTcp(ownerId, { type: 'HELLO_REQUEST' });
-      }
+      requestResyncFromOwner({ retry: true });
     }
   }
 }
@@ -1120,17 +1234,19 @@ const bridge = createFree4TalkBridge({
       showNotice('');
     }
     if (me.role === ROLE.OWNER && app.state.seats.ruby.ownerId === 'local-owner') {
-      app.botsEnabled = false;
-      app.declinedAutoSeatIds.clear();
-      applySavedRulesToLobby(app.state);
-      app.state.rules.allowBots = false;
-      app.state.seats.ruby.ownerId = app.me.id;
-      app.state.seats.ruby.type = 'human';
-      app.state.seats.saffron.type = 'empty';
-      app.state.seats.saffron.ownerId = null;
-      app.state.seats.saffron.label = '';
-      app.autoDefaultBotColor = null;
-      app.state.seq += 1;
+      if (!tryRestoreHostMatchSnapshot(app.me.id)) {
+        app.botsEnabled = false;
+        app.declinedAutoSeatIds.clear();
+        applySavedRulesToLobby(app.state);
+        app.state.rules.allowBots = false;
+        app.state.seats.ruby.ownerId = app.me.id;
+        app.state.seats.ruby.type = 'human';
+        app.state.seats.saffron.type = 'empty';
+        app.state.seats.saffron.ownerId = null;
+        app.state.seats.saffron.label = '';
+        app.autoDefaultBotColor = null;
+        app.state.seq += 1;
+      }
     } else if (me.role === ROLE.GUEST && !app.syncedFromOwner) {
       // Clear local preview seat IDs so guests see waiting state until OWNER sync arrives.
       app.state.seats.ruby.type = 'empty';
@@ -1144,12 +1260,9 @@ const bridge = createFree4TalkBridge({
     if (app.readyPending) {
       app.readyPending = false;
       if (app.me.role === ROLE.OWNER) {
-        broadcastState();
+        broadcastState({ forceSync: true });
       } else {
-        const ownerId = findOwnerId();
-        if (ownerId) {
-          bridge.sendTcp(ownerId, { type: 'HELLO_REQUEST' });
-        }
+        requestResyncFromOwner({ retry: true });
       }
       scheduleAutomation();
     }
@@ -1200,12 +1313,9 @@ const bridge = createFree4TalkBridge({
       return;
     }
     if (app.me.role === ROLE.OWNER) {
-      broadcastState();
+      broadcastState({ forceSync: true });
     } else {
-      const ownerId = findOwnerId();
-      if (ownerId) {
-        bridge.sendTcp(ownerId, { type: 'HELLO_REQUEST' });
-      }
+      requestResyncFromOwner({ retry: true });
     }
     renderAll();
     scheduleAutomation();
@@ -1244,6 +1354,7 @@ const bridge = createFree4TalkBridge({
 
 function switchToLocalPractice() {
   clearTimers();
+  clearHostMatchSnapshot();
   stopRushTimer();
   cancelAnimations();
   if (dom.victoryDialog.open) dom.victoryDialog.close();
@@ -1291,9 +1402,23 @@ function updateConnectionLabel() {
 function handleOwnerMessage(from, msg) {
   // Always trust `from` from Free4Talk postMessage, never any sender ID inside `msg`.
   if (msg.type === 'HELLO_REQUEST') {
+    if (app.state.phase === 'playing') {
+      for (const color of COLORS) {
+        const seat = app.state.seats[color];
+        if (!seat) continue;
+        if (seat.type === 'bot' && seat.replacedOwnerId === from) {
+          reclaimSeatFromBot(color, from);
+          return;
+        }
+        if (seat.type === 'human' && seat.ownerId === from) {
+          app.consecutiveTimeouts[color] = 0;
+        }
+      }
+    }
     bridge.sendTcp(from, {
       type: 'STATE_SYNC',
       sessionId: app.hostSessionId,
+      forceSync: true,
       state: sanitizeStateForGuest(app.state),
       history: app.moveHistory.slice(0, 30),
       turnEndsAt: app.turnDeadline > Date.now() ? app.turnDeadline : 0,
@@ -1512,7 +1637,9 @@ function handleGuestMessage(from, msg) {
   }
 
   if (msg.type === 'STATE_SYNC' && msg.state && typeof msg.state === 'object') {
+    clearHelloRetryTimers();
     const incoming = msg.state;
+    const isForceSync = Boolean(msg.forceSync);
     const incomingSessionId = typeof msg.sessionId === 'string' ? msg.sessionId : '';
     const isNewHostSession =
       Boolean(incomingSessionId) &&
@@ -1525,23 +1652,25 @@ function handleGuestMessage(from, msg) {
       app.lastProcessedRollKey = '';
     }
     if (
+      !isForceSync &&
       app.syncedFromOwner &&
       incoming.seq <= app.lastQueuedSyncSeq &&
       incoming.phase === app.lastQueuedSyncPhase
     ) {
       return;
     }
+    const skipStaleAnim = isForceSync && (incoming.seq <= app.lastQueuedSyncSeq || app.rollingAnim || board.isAnimating());
     if (incomingSessionId) {
       app.lastSyncedSessionId = incomingSessionId;
     }
-    app.lastQueuedSyncSeq = incoming.seq;
+    app.lastQueuedSyncSeq = Math.max(app.lastQueuedSyncSeq, incoming.seq);
     app.lastQueuedSyncPhase = incoming.phase;
     const historyCopy = Array.isArray(msg.history) ? msg.history.slice(0, 30) : null;
     const syncedTurnEndsAt = Number(msg.turnEndsAt) || 0;
     const syncedRushEndsAt = Number(msg.rushEndsAt) || 0;
 
     app.guestSyncQueue = app.guestSyncQueue
-      .then(() => applyGuestStateSync(incoming, historyCopy, syncedTurnEndsAt, isNewHostSession, syncedRushEndsAt))
+      .then(() => applyGuestStateSync(incoming, historyCopy, syncedTurnEndsAt, isNewHostSession || skipStaleAnim, syncedRushEndsAt))
       .catch(() => {
         clearRollRecoveryTimer();
         app.rollingAnim = false;
@@ -3393,11 +3522,44 @@ dom.btnRotate.addEventListener('click', () => {
 
 dom.btnResync.addEventListener('click', () => {
   if (app.mode !== 'f4t' || isAuthority()) return;
-  const ownerId = findOwnerId();
-  if (ownerId) {
-    bridge.sendTcp(ownerId, { type: 'HELLO_REQUEST' });
+  requestResyncFromOwner({ retry: true });
+});
+
+window.addEventListener?.('offline', () => {
+  if (app.mode !== 'f4t') return;
+  app.browserOffline = true;
+  showNotice('Connection lost. Waiting to reconnect...', {
+    isError: true,
+    dismissible: false,
+  });
+});
+
+window.addEventListener?.('online', () => {
+  if (app.mode !== 'f4t') return;
+  app.browserOffline = false;
+  if (!app.ownerMissing) {
+    showNotice('');
+  }
+  if (isAuthority()) {
+    broadcastState({ forceSync: true });
+  } else {
+    requestResyncFromOwner({ retry: true });
   }
 });
+
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || app.mode !== 'f4t') return;
+    if (isAuthority()) {
+      broadcastState({ forceSync: true });
+      if (app.state.phase === 'playing') {
+        scheduleAutomation();
+      }
+    } else if (!app.ownerMissing) {
+      requestResyncFromOwner({ retry: true });
+    }
+  });
+}
 
 dom.btnUndo.addEventListener('click', executeUndo);
 
@@ -3476,6 +3638,7 @@ dom.btnResetPrefs.addEventListener('click', () => {
 
 function performReturnToLobby() {
   clearTimers();
+  clearHostMatchSnapshot();
   stopRushTimer();
   cancelAnimations();
   if (dom.victoryDialog.open) dom.victoryDialog.close();

@@ -259,7 +259,7 @@ test('Board renderer rotation, hover preview, and animation cancellation', () =>
 });
 
 test('Free4Talk 2-3 player lobby removes default bots while preserving manual and solo bots', async () => {
-  const { win, parentWin, posted } = installDomGlobals({
+  const { win, parentWin, posted, winListeners } = installDomGlobals({
     hostname: 'localhost',
     origin: 'http://localhost:8080',
     search: '?f4t-dev=1',
@@ -486,7 +486,7 @@ test('Board renderer corner HUD, tap-to-roll button, and stacked token badges', 
 });
 
 test('Quick Start, Seat Guests, and format preset pills reduce start friction', async () => {
-  const { win, parentWin, posted } = installDomGlobals({
+  const { win, parentWin, posted, winListeners } = installDomGlobals({
     hostname: 'localhost',
     origin: 'http://localhost:8080',
     search: '?f4t-dev=1',
@@ -629,7 +629,7 @@ test('Quick Start, Seat Guests, and format preset pills reduce start friction', 
 });
 
 test('Host can reclaim own seat from bot and deferred guest roll executes after host move animation', async () => {
-  const { win, parentWin, posted } = installDomGlobals({
+  const { win, parentWin, posted, winListeners } = installDomGlobals({
     hostname: 'localhost',
     origin: 'http://localhost:8080',
     search: '?f4t-dev=1',
@@ -940,4 +940,124 @@ test('POV bottom-left board orientation, You (Host) dropdown label, and bottom p
   emeraldSelect.value = 'p:host-p';
   emeraldSelect.dispatchEvent('change');
   assert.equal(globalThis.document.getElementById('lobby-seats').dataset.povRot, '2');
+});
+
+test('Reconnect & rejoin: host snapshot restore, forceSync on HELLO_REQUEST, auto-reclaim, and offline/online banner', async () => {
+  const { win, parentWin, posted, winListeners } = installDomGlobals({
+    hostname: 'localhost',
+    origin: 'http://localhost:8080',
+    search: '?f4t-dev=1',
+  });
+
+  const store = new Map();
+  win.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); },
+  };
+
+  const byId = new Map();
+  const makeAppNode = (tag, ns = null) => {
+    const node = createMockNode(tag, ns);
+    node.options = [];
+    node.open = false;
+    node.disabled = false;
+    node.hidden = false;
+    node.checked = false;
+    node.value = '';
+    node.focus = () => {};
+    node.scrollTo = () => {};
+    node.close = () => { node.open = false; };
+    node.showModal = () => { node.open = true; };
+    node.prepend = (child) => { node.children.unshift(child); child.parentElement = node; return child; };
+    node.insertBefore = (child, ref) => {
+      const refIdx = ref ? node.children.indexOf(ref) : -1;
+      if (refIdx === -1) node.children.push(child);
+      else node.children.splice(refIdx, 0, child);
+      child.parentElement = node;
+      return child;
+    };
+    node.replaceChild = (next, prev) => {
+      const idx = node.children.indexOf(prev);
+      if (idx !== -1) node.children[idx] = next;
+      return prev;
+    };
+    node.add = (opt) => { node.options.push(opt); node.children.push(opt); };
+    node.querySelectorAll = () => [];
+    node.querySelector = () => null;
+    let currentId = '';
+    Object.defineProperty(node, 'id', {
+      get() { return currentId; },
+      set(val) { currentId = String(val); if (currentId) byId.set(currentId, node); },
+    });
+    return node;
+  };
+
+  globalThis.Option = class { constructor(t, v) { this.text = t; this.value = v; } };
+  globalThis.document.createElement = (tag) => makeAppNode(tag);
+  globalThis.document.createElementNS = (ns, tag) => makeAppNode(tag, ns);
+  globalThis.document.documentElement = makeAppNode('html');
+  globalThis.document.body = makeAppNode('body');
+  globalThis.document.getElementById = (id) => {
+    if (!byId.has(id)) {
+      const el = makeAppNode('div');
+      el.id = id;
+    }
+    return byId.get(id);
+  };
+  win.scrollTo = () => {};
+  win.setInterval = globalThis.setInterval.bind(globalThis);
+  win.clearInterval = globalThis.clearInterval.bind(globalThis);
+
+  // Seed an active saved match snapshot for host-rc before loading app.
+  let savedMatch = createLobbyState('host-rc');
+  savedMatch.seats.ruby = { color: 'ruby', type: 'human', ownerId: 'host-rc', label: '', botStyle: 'hunter' };
+  savedMatch.seats.saffron = { color: 'saffron', type: 'bot', ownerId: null, replacedOwnerId: 'guest-rc', label: 'Bot', botStyle: 'sprinter' };
+  savedMatch = startGame(savedMatch).state;
+  store.set('royal_ludo_host_snapshot', JSON.stringify({
+    hostId: 'host-rc',
+    savedAt: Date.now(),
+    sessionId: 'prev-sess',
+    state: savedMatch,
+    moveHistory: ['Resumed move'],
+    rushEndsAt: 0,
+  }));
+
+  await import('../js/app.js?t=rejoin-network-recovery');
+
+  // 1. Host connects -> resumes active match from snapshot instead of empty lobby.
+  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'ME', data: { id: 'host-rc', role: ROLE.OWNER } } });
+  const noticeBanner = globalThis.document.getElementById('notice-banner');
+  assert.equal(noticeBanner.hidden, false);
+  assert.ok(globalThis.document.getElementById('notice-text').textContent.includes('Resumed'));
+
+  // 2. Guest-rc sends HELLO_REQUEST -> host auto-reclaims saffron back to guest-rc and replies with STATE_SYNC.
+  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'PARTICIPANT_LIST', data: [{ id: 'guest-rc', role: ROLE.GUEST }] } });
+  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'MESSAGE', from: 'guest-rc', data: { type: 'HELLO_REQUEST' } } });
+  const latestSync = () => {
+    for (let i = posted.length - 1; i >= 0; i -= 1) {
+      const data = posted[i]?.payload?.data;
+      if (data?.type === 'STATE_SYNC') return data;
+    }
+    return null;
+  };
+  const syncAfterHello = latestSync();
+  assert.ok(syncAfterHello);
+  assert.equal(syncAfterHello.state.seats.saffron.type, 'human');
+  assert.equal(syncAfterHello.state.seats.saffron.ownerId, 'guest-rc');
+
+  // 3. Browser offline / online events show reconnect error notice and force-sync on return.
+  for (const fn of [...(winListeners.get('offline') || [])]) fn();
+  assert.equal(noticeBanner.hidden, false);
+  assert.ok(globalThis.document.getElementById('notice-text').textContent.includes('Connection lost'));
+
+  const postedBeforeOnline = posted.length;
+  for (const fn of [...(winListeners.get('online') || [])]) fn();
+  assert.equal(noticeBanner.hidden, true);
+  assert.ok(posted.length > postedBeforeOnline, 'Online event must push fresh forceSync STATE_SYNC');
+  assert.equal(latestSync().forceSync, true);
+
+  // Clean up snapshot & timers before test exits.
+  globalThis.document.getElementById('btn-confirm-lobby-yes').dispatchEvent('click');
+  assert.equal(store.has('royal_ludo_host_snapshot'), false, 'Returning to lobby must clear saved host snapshot');
 });
