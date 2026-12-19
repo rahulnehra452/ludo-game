@@ -1,0 +1,243 @@
+/**
+ * Free4Talk External App integration bridge.
+ * Follows https://github.com/daoquangphuong/app-store Integration-Protocol.md
+ * and gracefully detects standalone browser use outside Free4Talk.
+ */
+
+export const ROLE = {
+  OWNER: 'OWNER',
+  GUEST: 'GUEST',
+};
+
+export const DISPLAY_MODE = {
+  NORMAL: 'NORMAL',
+  MINIMIZED: 'MINIMIZED',
+};
+
+const COMMAND = {
+  ME: 'ME',
+  PARTICIPANT_LIST: 'PARTICIPANT_LIST',
+  DISPLAY_MODE: 'DISPLAY_MODE',
+  READY: 'READY',
+  MESSAGE: 'MESSAGE',
+};
+
+const ALLOWED_STYLE_KEYS = [
+  'fontFamily',
+  'fontSize',
+  'fontWeight',
+  'fontStyle',
+  'lineHeight',
+  'letterSpacing',
+  'color',
+  'textAlign',
+  'textDecoration',
+  'textDecorationColor',
+  'textDecorationStyle',
+  'textDecorationThickness',
+  'textUnderlineOffset',
+  'textTransform',
+  'textShadow',
+  'whiteSpace',
+  'wordBreak',
+  'overflowWrap',
+  'textOverflow',
+  'width',
+  'height',
+  'minWidth',
+  'minHeight',
+  'maxWidth',
+  'maxHeight',
+  'overflow',
+];
+
+const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0', '::1', '[::1]']);
+
+function resolveParentOrigin() {
+  const { hostname, origin, search } = window.location;
+  const isLocalHost = LOCAL_HOSTNAMES.has(hostname);
+  if (isLocalHost) {
+    if (origin === 'http://localhost:3456') {
+      return 'http://localhost:6969';
+    }
+    const params = new URLSearchParams(search);
+    if (params.get('f4t-dev') === '1') {
+      return origin;
+    }
+  }
+  return 'https://www.free4talk.com';
+}
+
+export function createFree4TalkBridge(handlers) {
+  const parentOrigin = resolveParentOrigin();
+  const isEmbedded = window.parent && window.parent !== window;
+  const isLocalHarness =
+    parentOrigin === window.location.origin &&
+    LOCAL_HOSTNAMES.has(window.location.hostname);
+
+  let connected = false;
+  let me = { id: '', role: '' };
+  let readySent = false;
+  let readyReceived = false;
+  let fallbackTimer = null;
+
+  const post = (payload) => {
+    if (!isEmbedded) return false;
+    try {
+      window.parent.postMessage(payload, parentOrigin);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleMessage = (event) => {
+    if (event.source !== window.parent) return;
+    if (event.origin !== parentOrigin) return;
+
+    const msg = event.data;
+    if (!msg || typeof msg !== 'object') return;
+
+    switch (msg.cmd) {
+      case COMMAND.ME: {
+        if (msg.data && typeof msg.data.id === 'string') {
+          me = { id: msg.data.id, role: msg.data.role || ROLE.GUEST };
+          connected = true;
+          clearFallbackTimer();
+          handlers.onMe?.(me);
+        }
+        break;
+      }
+      case COMMAND.PARTICIPANT_LIST: {
+        if (Array.isArray(msg.data)) {
+          connected = true;
+          clearFallbackTimer();
+          handlers.onParticipantList?.(msg.data);
+        }
+        break;
+      }
+      case COMMAND.DISPLAY_MODE: {
+        if (msg.data === DISPLAY_MODE.NORMAL || msg.data === DISPLAY_MODE.MINIMIZED) {
+          connected = true;
+          clearFallbackTimer();
+          handlers.onDisplayMode?.(msg.data);
+        }
+        break;
+      }
+      case COMMAND.READY: {
+        if (!readyReceived) {
+          readyReceived = true;
+          connected = true;
+          clearFallbackTimer();
+          handlers.onReady?.();
+        }
+        break;
+      }
+      case COMMAND.MESSAGE: {
+        if (typeof msg.from === 'string' && msg.data !== undefined) {
+          handlers.onMessage?.(msg.from, msg.data);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  };
+
+  const clearFallbackTimer = () => {
+    if (fallbackTimer !== null) {
+      window.clearTimeout(fallbackTimer);
+      fallbackTimer = null;
+    }
+  };
+
+  const start = () => {
+    window.addEventListener('message', handleMessage);
+
+    if (!isEmbedded) {
+      // Opened directly in a browser tab outside Free4Talk iframe.
+      handlers.onStandalone?.('Not embedded inside a Free4Talk room.');
+      return;
+    }
+
+    if (!readySent) {
+      readySent = true;
+      post({ cmd: COMMAND.READY });
+    }
+
+    // If no Free4Talk handshake arrives shortly, offer standalone mode gracefully.
+    fallbackTimer = window.setTimeout(() => {
+      if (!connected && !readyReceived) {
+        window.removeEventListener('message', handleMessage);
+        handlers.onStandalone?.('No Free4Talk room host detected.');
+      }
+    }, 1800);
+  };
+
+  const sendMessage = (to, data, protocol = 'TCP') => {
+    if (!connected) return false;
+    const rawTargets = Array.isArray(to) ? to : [to];
+    const filtered = rawTargets
+      .filter((id) => typeof id === 'string' && id.length > 0 && id !== me.id);
+    const unique = [...new Set(filtered)];
+    if (unique.length === 0) return false;
+
+    return post({
+      cmd: COMMAND.MESSAGE,
+      protocol: protocol === 'UDP' ? 'UDP' : 'TCP',
+      to: unique.join('|'),
+      data,
+    });
+  };
+
+  const createClientIframe = (type, id, styleOptions = {}) => {
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+    iframe.setAttribute('title', type === 'avatar' ? 'Player avatar' : 'Player name');
+    iframe.setAttribute('scrolling', 'no');
+    iframe.style.border = 'none';
+    iframe.style.background = 'transparent';
+    iframe.style.display = 'block';
+    iframe.style.overflow = 'hidden';
+
+    if (isLocalHarness) {
+      // Local dev-harness preview only (no Free4Talk server on localhost).
+      const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '');
+      const rawColor = typeof styleOptions.color === 'string' ? styleOptions.color : '#221912';
+      const safeColor = rawColor.replace(/[^#a-zA-Z0-9(),.\s%-]/g, '') || '#221912';
+      const isLightText = /^#(f|e|d|c|b)/i.test(safeColor.trim());
+      const scheme = isLightText ? 'dark' : 'light';
+      if (type === 'avatar') {
+        iframe.srcdoc = `<!DOCTYPE html><html style="color-scheme:${scheme};background:transparent;"><body style="margin:0;display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:#0A6BB5;color:#FFFFFF;font:700 11px sans-serif;">${safeId.slice(0, 1).toUpperCase()}</body></html>`;
+      } else {
+        const display = safeId.includes('host') ? 'Room Host' : safeId.includes('guest') ? 'Room Guest' : safeId;
+        iframe.srcdoc = `<!DOCTYPE html><html style="color-scheme:${scheme};background:transparent;"><body style="margin:0;background:transparent;line-height:20px;font:600 13px 'Avenir Next',system-ui,sans-serif;color:${safeColor};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${display}</body></html>`;
+      }
+      return iframe;
+    }
+
+    const params = new URLSearchParams({ type, id });
+    for (const key of ALLOWED_STYLE_KEYS) {
+      if (styleOptions[key]) params.set(key, String(styleOptions[key]));
+    }
+    iframe.src = `${parentOrigin}/external-app-client.html?${params.toString()}`;
+    return iframe;
+  };
+
+  const destroy = () => {
+    clearFallbackTimer();
+    window.removeEventListener('message', handleMessage);
+  };
+
+  return {
+    start,
+    destroy,
+    sendTcp: (to, data) => sendMessage(to, data, 'TCP'),
+    sendUdp: (to, data) => sendMessage(to, data, 'UDP'),
+    createClientIframe,
+    isConnected: () => connected,
+    isEmbedded,
+    isLocalHarness,
+    getParentOrigin: () => parentOrigin,
+  };
+}

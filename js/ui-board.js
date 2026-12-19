@@ -1,0 +1,1055 @@
+/**
+ * Classic vibrant SVG 15x15 Ludo Board renderer with glossy teardrop pin tokens,
+ * parabolic hop physics, capture return-to-yard arcs, impact/confetti bursts,
+ * board callout ribbon, and keyboard-accessible HTML overlay buttons.
+ */
+
+import {
+  COLORS,
+  COLOR_META,
+  MAIN_TRACK,
+  STAR_TRACK_INDICES,
+  FINISH_POS,
+  TOKENS_PER_PLAYER,
+  getGlobalTrackIndex,
+  getTokenGridCoords,
+  getMovePathCoords,
+  getFormatTokenCount,
+  getBlockadedSquares,
+  getRollStakes,
+} from './ludo-engine.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+// Classic bright Ludo palette (Red, Green, Yellow, Sky Blue).
+export const PIECE_PALETTE = {
+  ruby: {
+    fill: '#EE1D17',
+    pinLight: '#FF5B55',
+    deep: '#9B110D',
+    ring: '#7A1916',
+    mark: '#FFFFFF',
+  },
+  emerald: {
+    fill: '#009B3F',
+    pinLight: '#28C967',
+    deep: '#06662B',
+    ring: '#15542D',
+    mark: '#FFFFFF',
+  },
+  saffron: {
+    fill: '#F8DA16',
+    pinLight: '#FFF06B',
+    deep: '#876E00',
+    ring: '#705506',
+    mark: '#382C00',
+  },
+  sapphire: {
+    fill: '#1EA7F2',
+    pinLight: '#69CEFF',
+    deep: '#0B669C',
+    ring: '#194769',
+    mark: '#062336',
+  },
+};
+
+const START_INDEX_TO_COLOR = {
+  0: 'ruby',
+  13: 'emerald',
+  26: 'saffron',
+  39: 'sapphire',
+};
+
+function el(tag, attrs = {}, parent = null) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    node.setAttribute(k, String(v));
+  }
+  if (parent) parent.appendChild(node);
+  return node;
+}
+
+function fivePointStarPath(cx, cy, outerR, innerR) {
+  const pts = [];
+  for (let i = 0; i < 10; i += 1) {
+    const angle = (Math.PI / 5) * i - Math.PI / 2;
+    const r = i % 2 === 0 ? outerR : innerR;
+    pts.push(`${(cx + Math.cos(angle) * r).toFixed(3)},${(cy + Math.sin(angle) * r).toFixed(3)}`);
+  }
+  return `M${pts.join('L')}Z`;
+}
+
+function drawSafeStar(parent, cx, cy) {
+  el('path', {
+    d: fivePointStarPath(cx, cy, 0.37, 0.165),
+    fill: '#FFFFFF',
+    stroke: '#3E4650',
+    'stroke-width': 0.042,
+    'stroke-linejoin': 'round',
+  }, parent);
+}
+
+function drawThinArrow(parent, col, row, dir, strokeColor) {
+  const cx = col + 0.5;
+  const cy = row + 0.5;
+  let d = '';
+  if (dir === 'right') {
+    d = `M${cx - 0.2},${cy} L${cx + 0.18},${cy} M${cx + 0.04},${cy - 0.14} L${cx + 0.19},${cy} L${cx + 0.04},${cy + 0.14}`;
+  } else if (dir === 'left') {
+    d = `M${cx + 0.2},${cy} L${cx - 0.18},${cy} M${cx - 0.04},${cy - 0.14} L${cx - 0.19},${cy} L${cx - 0.04},${cy + 0.14}`;
+  } else if (dir === 'down') {
+    d = `M${cx},${cy - 0.2} L${cx},${cy + 0.18} M${cx - 0.14},${cy + 0.04} L${cx},${cy + 0.19} L${cx + 0.14},${cy + 0.04}`;
+  } else {
+    d = `M${cx},${cy + 0.2} L${cx},${cy - 0.18} M${cx - 0.14},${cy - 0.04} L${cx},${cy - 0.19} L${cx + 0.14},${cy - 0.04}`;
+  }
+  el('path', {
+    d,
+    fill: 'none',
+    stroke: strokeColor,
+    'stroke-width': 0.055,
+    'stroke-linecap': 'round',
+    'stroke-linejoin': 'round',
+  }, parent);
+}
+
+function drawShapePip(parent, shape, cx, cy, r, fill) {
+  if (shape === 'diamond') {
+    const pts = `${cx},${cy - r} ${cx + r * 0.9},${cy} ${cx},${cy + r} ${cx - r * 0.9},${cy}`;
+    el('polygon', { points: pts, fill, opacity: 0.72 }, parent);
+  } else if (shape === 'triangle') {
+    const pts = `${cx},${cy - r * 0.95} ${cx + r * 0.95},${cy + r * 0.72} ${cx - r * 0.95},${cy + r * 0.72}`;
+    el('polygon', { points: pts, fill, opacity: 0.72 }, parent);
+  } else if (shape === 'square') {
+    const s = r * 1.38;
+    el('rect', { x: cx - s / 2, y: cy - s / 2, width: s, height: s, rx: 0.015, fill, opacity: 0.68 }, parent);
+  } else {
+    el('circle', { cx, cy, r: r * 0.72, fill, opacity: 0.68 }, parent);
+  }
+}
+
+function isReducedMotion() {
+  return Boolean(
+    window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+export function createBoardRenderer(container, onTokenSelect) {
+  container.innerHTML = '';
+
+  const stage = document.createElement('div');
+  stage.className = 'board-stage';
+
+  const svg = el('svg', {
+    viewBox: '0 0 15 15',
+    class: 'ludo-svg',
+    role: 'img',
+    'aria-label': 'Ludo 15 by 15 game board',
+  });
+
+  const defs = el('defs', {}, svg);
+
+  const pinMetal = el('linearGradient', { id: 'pin-metal', x1: '0%', y1: '0%', x2: '100%', y2: '100%' }, defs);
+  el('stop', { offset: '0%', 'stop-color': '#FFFFFF' }, pinMetal);
+  el('stop', { offset: '55%', 'stop-color': '#F1F4F8' }, pinMetal);
+  el('stop', { offset: '100%', 'stop-color': '#B9C3CF' }, pinMetal);
+
+  for (const color of COLORS) {
+    const pal = PIECE_PALETTE[color];
+    const grad = el('radialGradient', { id: `gem-${color}`, cx: '35%', cy: '28%', r: '72%' }, defs);
+    el('stop', { offset: '0%', 'stop-color': pal.pinLight }, grad);
+    el('stop', { offset: '70%', 'stop-color': pal.fill }, grad);
+    el('stop', { offset: '100%', 'stop-color': pal.deep }, grad);
+  }
+
+  const pinShadow = el('filter', { id: 'pin-drop', x: '-45%', y: '-65%', width: '190%', height: '210%' }, defs);
+  el('feDropShadow', {
+    dx: 0,
+    dy: 0.08,
+    stdDeviation: 0.055,
+    'flood-color': '#101824',
+    'flood-opacity': 0.36,
+  }, pinShadow);
+
+  const staticLayer = el('g', { id: 'board-static' }, svg);
+  const staticRotLayer = el('g', { id: 'board-static-rot' }, staticLayer);
+  const lastMoveLayer = el('g', { id: 'board-last-move' }, svg);
+  const stakesLayer = el('g', { id: 'board-stakes' }, svg);
+  const fxBackLayer = el('g', { id: 'board-fx-back' }, svg);
+  const previewLayer = el('g', { id: 'board-preview' }, svg);
+  const highlightLayer = el('g', { id: 'board-highlights' }, svg);
+  const tokensLayer = el('g', { id: 'board-tokens' }, svg);
+  const fxFrontLayer = el('g', { id: 'board-fx-front' }, svg);
+
+  el('rect', { x: 0, y: 0, width: 15, height: 15, fill: '#FFFFFF' }, staticRotLayer);
+
+  MAIN_TRACK.forEach(([c, r], idx) => {
+    const startColor = START_INDEX_TO_COLOR[idx];
+    const isStar = STAR_TRACK_INDICES.has(idx);
+    el('rect', {
+      x: c,
+      y: r,
+      width: 1,
+      height: 1,
+      fill: startColor ? PIECE_PALETTE[startColor].fill : '#FFFFFF',
+      stroke: startColor ? PIECE_PALETTE[startColor].deep : '#6D7680',
+      'stroke-width': 0.036,
+    }, staticRotLayer);
+
+    if (isStar) {
+      drawSafeStar(staticRotLayer, c + 0.5, r + 0.5);
+    }
+  });
+
+  for (const color of COLORS) {
+    const pal = PIECE_PALETTE[color];
+    const meta = COLOR_META[color];
+
+    for (const [c, r] of meta.homeColumn) {
+      el('rect', {
+        x: c,
+        y: r,
+        width: 1,
+        height: 1,
+        fill: pal.fill,
+        stroke: pal.deep,
+        'stroke-width': 0.025,
+        'stroke-opacity': 0.5,
+      }, staticRotLayer);
+    }
+
+    drawThinArrow(
+      staticRotLayer,
+      meta.arrowFrom[0],
+      meta.arrowFrom[1],
+      meta.arrowDir,
+      color === 'saffron' ? '#A38300' : pal.fill
+    );
+  }
+
+  const yardCoords = {
+    ruby: [0, 0],
+    emerald: [9, 0],
+    saffron: [9, 9],
+    sapphire: [0, 9],
+  };
+
+  for (const color of COLORS) {
+    const [x, y] = yardCoords[color];
+    const pal = PIECE_PALETTE[color];
+    const meta = COLOR_META[color];
+
+    el('rect', { x, y, width: 6, height: 6, fill: pal.fill }, staticRotLayer);
+    el('rect', {
+      x: x + 0.95,
+      y: y + 0.95,
+      width: 4.1,
+      height: 4.1,
+      fill: '#FFFFFF',
+      stroke: '#555E68',
+      'stroke-width': 0.036,
+    }, staticRotLayer);
+
+    for (const [cx, cy] of meta.yardCells) {
+      el('circle', {
+        cx: cx + 0.5,
+        cy: cy + 0.5,
+        r: 0.52,
+        fill: pal.fill,
+        stroke: '#3D444C',
+        'stroke-width': 0.036,
+      }, staticRotLayer);
+    }
+  }
+
+  for (const color of COLORS) {
+    const pal = PIECE_PALETTE[color];
+    el('polygon', {
+      points: COLOR_META[color].trianglePoints,
+      fill: pal.fill,
+      stroke: '#46505A',
+      'stroke-width': 0.028,
+      'stroke-linejoin': 'round',
+    }, staticRotLayer);
+  }
+
+  el('rect', {
+    x: 0.015,
+    y: 0.015,
+    width: 14.97,
+    height: 14.97,
+    fill: 'none',
+    stroke: '#8D98A4',
+    'stroke-width': 0.035,
+  }, staticRotLayer);
+
+  const overlay = document.createElement('div');
+  overlay.className = 'board-overlay';
+
+  const calloutLayer = document.createElement('div');
+  calloutLayer.className = 'board-callout-layer';
+  calloutLayer.setAttribute('aria-hidden', 'true');
+
+  const confettiLayer = document.createElement('div');
+  confettiLayer.className = 'board-confetti-layer';
+  confettiLayer.setAttribute('aria-hidden', 'true');
+
+  const reactionLayer = document.createElement('div');
+  reactionLayer.className = 'board-reaction-layer';
+  reactionLayer.setAttribute('aria-hidden', 'true');
+
+  stage.appendChild(svg);
+  stage.appendChild(overlay);
+  stage.appendChild(confettiLayer);
+  stage.appendChild(calloutLayer);
+  stage.appendChild(reactionLayer);
+  container.appendChild(stage);
+
+  const tokenNodes = new Map();
+
+  for (const color of COLORS) {
+    const pal = PIECE_PALETTE[color];
+    const shape = COLOR_META[color].shape;
+    for (let i = 0; i < TOKENS_PER_PLAYER; i += 1) {
+      const g = el('g', { class: `board-token board-token--${color}` }, tokensLayer);
+
+      el('circle', {
+        cx: 0,
+        cy: 0.06,
+        r: 0.34,
+        fill: '#FFFFFF',
+        stroke: pal.ring,
+        'stroke-width': 0.085,
+      }, g);
+
+      const pin = el('g', { filter: 'url(#pin-drop)' }, g);
+      el('path', {
+        d: 'M0,0.16 C-0.29,-0.14 -0.35,-0.34 -0.35,-0.49 A0.35,0.35 0 1,1 0.35,-0.49 C0.35,-0.34 0.29,-0.14 0,0.16 Z',
+        fill: 'url(#pin-metal)',
+        stroke: '#252C36',
+        'stroke-width': 0.048,
+        'stroke-linejoin': 'round',
+      }, pin);
+
+      el('circle', {
+        cx: 0,
+        cy: -0.49,
+        r: 0.235,
+        fill: `url(#gem-${color})`,
+        stroke: '#252C36',
+        'stroke-width': 0.032,
+      }, pin);
+
+      el('path', {
+        d: 'M-0.12,-0.61 A0.15,0.15 0 0,1 0.06,-0.65',
+        fill: 'none',
+        stroke: 'rgba(255,255,255,0.72)',
+        'stroke-width': 0.038,
+        'stroke-linecap': 'round',
+      }, pin);
+
+      drawShapePip(pin, shape, 0, -0.48, 0.075, pal.mark);
+
+      tokenNodes.set(`${color}-${i}`, g);
+    }
+  }
+
+  let currentScaleOffsets = new Map();
+  let animating = false;
+  let animToken = 0;
+  let rotation = 0;
+  let calloutTimer = null;
+  let reactionTimer = null;
+  let shakeTimer = null;
+  let confettiTimer = null;
+
+  const rot = (x, y) => {
+    const q = ((rotation % 4) + 4) % 4;
+    if (q === 1) return [15 - y, x];
+    if (q === 2) return [15 - x, 15 - y];
+    if (q === 3) return [y, 15 - x];
+    return [x, y];
+  };
+
+  const setRotation = (quarterTurns) => {
+    rotation = (((Number(quarterTurns) || 0) % 4) + 4) % 4;
+    if (rotation === 0) {
+      staticRotLayer.removeAttribute('transform');
+    } else {
+      staticRotLayer.setAttribute('transform', `rotate(${rotation * 90}, 7.5, 7.5)`);
+    }
+  };
+
+  const setTransform = (node, x, y, sx = 0.96, sy = sx) => {
+    node.setAttribute(
+      'transform',
+      `translate(${x.toFixed(3)}, ${y.toFixed(3)}) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`
+    );
+  };
+
+  const spawnRipple = (x, y, colorHex, maxR = 0.72) => {
+    if (isReducedMotion()) return;
+    const circle = el('circle', {
+      cx: x,
+      cy: y + 0.05,
+      r: 0.22,
+      fill: 'none',
+      stroke: colorHex,
+      'stroke-width': 0.075,
+      opacity: 0.85,
+    }, fxBackLayer);
+
+    const start = performance.now();
+    const dur = 320;
+    const tick = (now) => {
+      const t = Math.min(1, (now - start) / dur);
+      const ease = 1 - Math.pow(1 - t, 3);
+      circle.setAttribute('r', (0.22 + ease * (maxR - 0.22)).toFixed(3));
+      circle.setAttribute('opacity', (0.85 * (1 - t)).toFixed(3));
+      circle.setAttribute('stroke-width', (0.075 * (1 - t * 0.7)).toFixed(3));
+      if (t < 1) {
+        window.requestAnimationFrame(tick);
+      } else {
+        circle.remove();
+      }
+    };
+    window.requestAnimationFrame(tick);
+  };
+
+  const spawnBurst = (x, y, kind = 'capture', accentColor = '#EE1D17') => {
+    if (isReducedMotion()) return;
+    const count = kind === 'home' ? 14 : kind === 'safe' ? 8 : 10;
+    const palette =
+      kind === 'home'
+        ? ['#EE1D17', '#009B3F', '#F8DA16', '#1EA7F2']
+        : kind === 'safe'
+          ? ['#F8DA16', '#FFFFFF', '#0B669C']
+          : [accentColor, '#FFFFFF', '#F8DA16'];
+
+    const pieces = [];
+    for (let i = 0; i < count; i += 1) {
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.25;
+      const dist = (kind === 'home' ? 1.55 : 0.92) + Math.random() * 0.45;
+      const fill = palette[i % palette.length];
+      const node =
+        kind === 'safe'
+          ? el('path', {
+              d: fivePointStarPath(0, 0, 0.14, 0.065),
+              fill,
+              stroke: '#252C36',
+              'stroke-width': 0.02,
+            }, fxFrontLayer)
+          : el('rect', {
+              x: -0.09,
+              y: -0.09,
+              width: 0.18,
+              height: kind === 'home' ? 0.11 : 0.18,
+              rx: 0.03,
+              fill,
+              stroke: '#252C36',
+              'stroke-width': 0.015,
+            }, fxFrontLayer);
+      pieces.push({ node, angle, dist, rot: (Math.random() - 0.5) * 360 });
+    }
+
+    const start = performance.now();
+    const dur = kind === 'home' ? 680 : 460;
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / dur);
+      const ease = 1 - Math.pow(1 - t, 3);
+      for (const p of pieces) {
+        const px = x + Math.cos(p.angle) * p.dist * ease;
+        const py = y + Math.sin(p.angle) * p.dist * ease + (kind === 'home' ? t * t * 0.5 : 0);
+        const s = 1 - t * 0.55;
+        p.node.setAttribute(
+          'transform',
+          `translate(${px.toFixed(3)}, ${py.toFixed(3)}) rotate(${(p.rot * ease).toFixed(1)}) scale(${s.toFixed(2)})`
+        );
+        p.node.setAttribute('opacity', (1 - t).toFixed(3));
+      }
+      if (t < 1) {
+        window.requestAnimationFrame(step);
+      } else {
+        for (const p of pieces) p.node.remove();
+      }
+    };
+    window.requestAnimationFrame(step);
+  };
+
+  const triggerShake = () => {
+    if (isReducedMotion()) return;
+    const frame = container.closest('.board-frame');
+    if (!frame) return;
+    if (shakeTimer !== null) {
+      window.clearTimeout(shakeTimer);
+      shakeTimer = null;
+    }
+    frame.classList.remove('is-shaking');
+    void frame.offsetWidth;
+    frame.classList.add('is-shaking');
+    shakeTimer = window.setTimeout(() => {
+      shakeTimer = null;
+      frame.classList.remove('is-shaking');
+    }, 300);
+  };
+
+  const showCallout = (text, tone = 'neutral') => {
+    if (!text) return;
+    if (calloutTimer !== null) {
+      window.clearTimeout(calloutTimer);
+      calloutTimer = null;
+    }
+    calloutLayer.innerHTML = '';
+    const pill = document.createElement('div');
+    pill.className = `board-callout board-callout--${tone}`;
+    pill.textContent = text;
+    calloutLayer.appendChild(pill);
+    calloutTimer = window.setTimeout(() => {
+      pill.classList.add('is-leaving');
+      window.setTimeout(() => {
+        if (pill.parentElement === calloutLayer) pill.remove();
+      }, 240);
+    }, 980);
+  };
+
+  const fireVictoryConfetti = () => {
+    if (isReducedMotion()) return;
+    if (confettiTimer !== null) {
+      window.clearTimeout(confettiTimer);
+      confettiTimer = null;
+    }
+    confettiLayer.innerHTML = '';
+    const colors = ['#EE1D17', '#009B3F', '#F8DA16', '#1EA7F2', '#FFFFFF'];
+    for (let i = 0; i < 40; i += 1) {
+      const piece = document.createElement('span');
+      piece.className = 'confetti-bit';
+      piece.style.left = `${(Math.random() * 100).toFixed(1)}%`;
+      piece.style.background = colors[i % colors.length];
+      piece.style.animationDelay = `${(Math.random() * 0.45).toFixed(2)}s`;
+      piece.style.animationDuration = `${(1.5 + Math.random() * 0.9).toFixed(2)}s`;
+      piece.style.setProperty('--drift-x', `${((Math.random() - 0.5) * 90).toFixed(0)}px`);
+      piece.style.setProperty('--spin', `${(220 + Math.random() * 520).toFixed(0)}deg`);
+      confettiLayer.appendChild(piece);
+    }
+    confettiTimer = window.setTimeout(() => {
+      confettiTimer = null;
+      confettiLayer.innerHTML = '';
+    }, 2900);
+  };
+
+  const showReaction = (text, color = 'sapphire') => {
+    if (!text) return;
+    if (reactionTimer !== null) {
+      window.clearTimeout(reactionTimer);
+      reactionTimer = null;
+    }
+    reactionLayer.innerHTML = '';
+    const pill = document.createElement('div');
+    pill.className = `reaction-toast reaction-toast--${color}`;
+    pill.textContent = text;
+    reactionLayer.appendChild(pill);
+    reactionTimer = window.setTimeout(() => {
+      pill.classList.add('is-leaving');
+      window.setTimeout(() => {
+        if (pill.parentElement === reactionLayer) pill.remove();
+      }, 220);
+    }, 1500);
+  };
+
+  const computeCellStacks = (state) => {
+    const groups = new Map();
+    const limit = getFormatTokenCount(state);
+    for (const color of COLORS) {
+      if (state.seats[color].type === 'empty') continue;
+      for (let i = 0; i < limit; i += 1) {
+        const pos = state.tokens[color][i];
+        if (pos < 0 || pos >= FINISH_POS) continue;
+        const gIdx = getGlobalTrackIndex(color, pos);
+        const key = gIdx !== null ? `T:${gIdx}` : `H:${color}:${pos}`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push({ color, tokenIndex: i, pos });
+      }
+    }
+
+    const layout = new Map();
+    for (const items of groups.values()) {
+      const n = items.length;
+      items.forEach((item, idx) => {
+        let dx = 0;
+        let dy = 0;
+        let scale = 0.96;
+        if (n === 2) {
+          dx = idx === 0 ? -0.18 : 0.18;
+          dy = idx === 0 ? -0.02 : 0.05;
+          scale = 0.78;
+        } else if (n === 3) {
+          const offsets = [[-0.2, 0.14], [0.2, 0.14], [0, -0.1]];
+          [dx, dy] = offsets[idx];
+          scale = 0.7;
+        } else if (n >= 4) {
+          const angle = (Math.PI * 2 * idx) / n - Math.PI / 4;
+          const radius = n === 4 ? 0.22 : Math.min(0.28, 0.18 + n * 0.015);
+          dx = Math.cos(angle) * radius;
+          dy = Math.sin(angle) * radius;
+          scale = n === 4 ? 0.64 : Math.max(0.46, 0.64 - (n - 4) * 0.035);
+        }
+        layout.set(`${item.color}-${item.tokenIndex}`, { dx, dy, scale });
+      });
+    }
+    return layout;
+  };
+
+  const renderLastMove = (state) => {
+    lastMoveLayer.innerHTML = '';
+    if (!state.lastMove) return;
+    const { color, fromPos, toPos, tokenIndex } = state.lastMove;
+    const pal = PIECE_PALETTE[color];
+    if (fromPos >= 0 && fromPos < FINISH_POS) {
+      const [fx, fy] = rot(...getTokenGridCoords(color, tokenIndex, fromPos));
+      el('rect', {
+        x: fx - 0.43,
+        y: fy - 0.43,
+        width: 0.86,
+        height: 0.86,
+        rx: 0.1,
+        fill: 'none',
+        stroke: pal.deep,
+        'stroke-width': 0.05,
+        'stroke-dasharray': '0.15 0.1',
+        opacity: 0.7,
+      }, lastMoveLayer);
+    }
+    if (toPos >= 0 && toPos < FINISH_POS) {
+      const [tx, ty] = rot(...getTokenGridCoords(color, tokenIndex, toPos));
+      el('rect', {
+        x: tx - 0.45,
+        y: ty - 0.45,
+        width: 0.9,
+        height: 0.9,
+        rx: 0.1,
+        fill: 'none',
+        stroke: pal.deep,
+        'stroke-width': 0.07,
+        opacity: 0.9,
+      }, lastMoveLayer);
+    }
+  };
+
+  const showMovePreview = (color, move) => {
+    previewLayer.innerHTML = '';
+    const pal = PIECE_PALETTE[color];
+    const pts = [
+      rot(...getTokenGridCoords(color, move.tokenIndex, move.fromPos)),
+      ...getMovePathCoords(color, move.tokenIndex, move.fromPos, move.toPos).map(([px, py]) => rot(px, py)),
+    ];
+    if (pts.length >= 2) {
+      const d = pts.map(([px, py], i) => `${i === 0 ? 'M' : 'L'}${px.toFixed(2)},${py.toFixed(2)}`).join(' ');
+      el('path', {
+        d,
+        fill: 'none',
+        stroke: move.captures.length > 0 ? '#DC2620' : pal.deep,
+        'stroke-width': 0.08,
+        'stroke-dasharray': '0.16 0.1',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+        opacity: 0.78,
+      }, previewLayer);
+    }
+    const [tx, ty] = pts[pts.length - 1];
+    const accent = move.captures.length > 0 ? '#DC2620' : move.finishes ? '#008035' : pal.deep;
+    el('circle', {
+      cx: tx,
+      cy: ty,
+      r: 0.42,
+      fill: accent,
+      'fill-opacity': 0.18,
+      stroke: accent,
+      'stroke-width': 0.075,
+    }, previewLayer);
+  };
+
+  const clearMovePreview = () => {
+    previewLayer.innerHTML = '';
+  };
+
+  const renderLegalTargets = (state, legalMoves, canInteract) => {
+    highlightLayer.innerHTML = '';
+    previewLayer.innerHTML = '';
+    overlay.innerHTML = '';
+    if (!canInteract || legalMoves.length === 0 || animating) return;
+
+    const color = state.currentColor;
+    const pal = PIECE_PALETTE[color];
+
+    for (const move of legalMoves) {
+      const key = `${color}-${move.tokenIndex}`;
+      const pos = state.tokens[color][move.tokenIndex];
+      const [bx, by] = rot(...getTokenGridCoords(color, move.tokenIndex, pos));
+      const off = currentScaleOffsets.get(key) || { dx: 0, dy: 0, scale: 0.96 };
+      const x = bx + off.dx;
+      const y = by + off.dy;
+
+      el('circle', {
+        cx: x,
+        cy: y + 0.06,
+        r: 0.48 * off.scale + 0.05,
+        fill: 'none',
+        stroke: '#16202E',
+        'stroke-width': 0.06,
+        'stroke-dasharray': '0.18 0.09',
+        class: 'legal-ring',
+      }, highlightLayer);
+
+      const tNode = tokenNodes.get(key);
+      if (tNode) tokensLayer.appendChild(tNode);
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `token-hit-btn token-hit-btn--${color}`;
+      btn.style.left = `${(x / 15) * 100}%`;
+      btn.style.top = `${((y - 0.18) / 15) * 100}%`;
+      const actionDesc = move.entersPlay
+        ? 'enter the track'
+        : move.finishes
+          ? 'reach home'
+          : move.captures.length > 0
+            ? `move and capture ${move.captures.map((c) => COLOR_META[c.color].name).join(' and ')}`
+            : `advance ${state.dice} squares`;
+      btn.setAttribute('aria-label', `${COLOR_META[color].name} token ${move.tokenIndex + 1}: ${actionDesc}`);
+      btn.dataset.tokenIndex = String(move.tokenIndex);
+      btn.style.setProperty('--hit-accent', pal.deep);
+      btn.addEventListener('mouseenter', () => { if (!animating) showMovePreview(color, move); });
+      btn.addEventListener('focus', () => { if (!animating) showMovePreview(color, move); });
+      btn.addEventListener('mouseleave', clearMovePreview);
+      btn.addEventListener('blur', clearMovePreview);
+      btn.addEventListener('click', () => {
+        clearMovePreview();
+        if (!animating) onTokenSelect(move.tokenIndex);
+      });
+      overlay.appendChild(btn);
+    }
+  };
+
+  const renderStakesAndShields = (state) => {
+    stakesLayer.innerHTML = '';
+    if (!state || state.phase === 'lobby') return;
+
+    // 1. Pair Shield rings when blockade rule is active.
+    if (state.rules?.blockadeEnabled) {
+      for (const blk of getBlockadedSquares(state)) {
+        const cell = MAIN_TRACK[blk.globalIdx];
+        if (!cell) continue;
+        const [cx, cy] = rot(cell[0] + 0.5, cell[1] + 0.5);
+        const pal = PIECE_PALETTE[blk.color];
+        el('rect', {
+          x: cx - 0.44,
+          y: cy - 0.44,
+          width: 0.88,
+          height: 0.88,
+          rx: 0.22,
+          fill: pal.fill,
+          'fill-opacity': 0.14,
+          stroke: pal.deep,
+          'stroke-width': 0.075,
+          class: 'shield-ring',
+        }, stakesLayer);
+        el('text', {
+          x: cx,
+          y: cy - 0.26,
+          'text-anchor': 'middle',
+          'font-size': 0.2,
+          'font-weight': 700,
+          fill: pal.deep,
+        }, stakesLayer).textContent = 'SH';
+      }
+    }
+
+    if (state.phase !== 'playing' || state.turnPhase !== 'roll' || animating) return;
+
+    const stakes = state.telemetry?.stakes || getRollStakes(state, state.currentColor);
+
+    // 2. Prey warning halo beneath current player's vulnerable tokens.
+    for (const prey of stakes.preyTokens || []) {
+      const cell = MAIN_TRACK[prey.globalIdx];
+      if (!cell) continue;
+      const [px, py] = rot(cell[0] + 0.5, cell[1] + 0.5);
+      el('circle', {
+        cx: px,
+        cy: py + 0.04,
+        r: 0.44,
+        fill: '#F8DA16',
+        'fill-opacity': 0.24,
+        stroke: '#876E00',
+        'stroke-width': 0.05,
+        'stroke-dasharray': '0.14 0.08',
+        class: 'prey-ring',
+      }, stakesLayer);
+    }
+
+    // 3. Hunter target reticles with exact die pip needed to capture.
+    const bySquare = new Map();
+    for (const tgt of stakes.hunterTargets || []) {
+      if (tgt.targetGlobalIdx === null) continue;
+      const existing = bySquare.get(tgt.targetGlobalIdx);
+      if (!existing) {
+        bySquare.set(tgt.targetGlobalIdx, { dice: new Set([tgt.die]), isRevenge: tgt.isRevenge });
+      } else {
+        existing.dice.add(tgt.die);
+        if (tgt.isRevenge) existing.isRevenge = true;
+      }
+    }
+
+    for (const [gIdx, info] of bySquare.entries()) {
+      const cell = MAIN_TRACK[gIdx];
+      if (!cell) continue;
+      const [cx, cy] = rot(cell[0] + 0.5, cell[1] + 0.5);
+      const stroke = info.isRevenge ? '#9B110D' : '#DC2620';
+      el('circle', {
+        cx,
+        cy,
+        r: 0.46,
+        fill: '#DC2620',
+        'fill-opacity': info.isRevenge ? 0.2 : 0.12,
+        stroke,
+        'stroke-width': info.isRevenge ? 0.075 : 0.06,
+        'stroke-dasharray': '0.16 0.09',
+        class: 'hunter-ring',
+      }, stakesLayer);
+
+      const label = [...info.dice].sort((a, b) => a - b).slice(0, 2).join('/');
+      const badgeW = label.length > 1 ? 0.46 : 0.34;
+      el('rect', {
+        x: cx + 0.46 - badgeW,
+        y: cy - 0.52,
+        width: badgeW,
+        height: 0.3,
+        rx: 0.09,
+        fill: stroke,
+        stroke: '#FFFFFF',
+        'stroke-width': 0.03,
+      }, stakesLayer);
+      const numNode = el('text', {
+        x: cx + 0.46 - badgeW / 2,
+        y: cy - 0.295,
+        'text-anchor': 'middle',
+        'font-size': 0.22,
+        'font-weight': 800,
+        fill: '#FFFFFF',
+        'font-family': 'Avenir Next, Segoe UI, sans-serif',
+      }, stakesLayer);
+      numNode.textContent = label;
+    }
+  };
+
+  const render = (state, legalMoves = [], canInteract = false) => {
+    currentScaleOffsets = computeCellStacks(state);
+    const limit = getFormatTokenCount(state);
+
+    const entries = [];
+    for (const color of COLORS) {
+      const seatActive = state.seats[color].type !== 'empty';
+      for (let i = 0; i < TOKENS_PER_PLAYER; i += 1) {
+        const key = `${color}-${i}`;
+        const activeInFormat = i < limit;
+        const pos = state.tokens[color][i];
+        const [bx, by] = rot(...getTokenGridCoords(color, i, pos));
+        const off = currentScaleOffsets.get(key) || { dx: 0, dy: 0, scale: pos === FINISH_POS ? 0.64 : 0.96 };
+        entries.push({ key, seatActive, activeInFormat, x: bx + off.dx, y: by + off.dy, scale: off.scale });
+      }
+    }
+    entries.sort((a, b) => a.y - b.y);
+
+    for (const item of entries) {
+      const node = tokenNodes.get(item.key);
+      if (!node) continue;
+      if (!item.activeInFormat) {
+        node.style.display = 'none';
+        continue;
+      }
+      node.style.display = '';
+      node.style.opacity = item.seatActive ? '1' : state.phase === 'lobby' ? '0.68' : '0.12';
+      if (!animating) {
+        setTransform(node, item.x, item.y, item.scale, item.scale);
+        tokensLayer.appendChild(node);
+      }
+    }
+
+    renderLastMove(state);
+    renderStakesAndShields(state);
+    renderLegalTargets(state, legalMoves, canInteract);
+  };
+
+  const animateArc = (node, startX, startY, endX, endY, peakLift, endScale, durationMs, token) =>
+    new Promise((resolve) => {
+      const start = performance.now();
+      const tick = (now) => {
+        if (token !== animToken) {
+          resolve();
+          return;
+        }
+        const t = Math.min(1, (now - start) / durationMs);
+        const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        const x = startX + (endX - startX) * ease;
+        const linearY = startY + (endY - startY) * ease;
+        const lift = Math.sin(t * Math.PI) * peakLift;
+        const sPop = 1 + Math.sin(t * Math.PI) * 0.14;
+        setTransform(node, x, linearY - lift, endScale * sPop, endScale * sPop);
+        if (t < 1) {
+          window.requestAnimationFrame(tick);
+        } else {
+          setTransform(node, endX, endY, endScale, endScale);
+          resolve();
+        }
+      };
+      window.requestAnimationFrame(tick);
+    });
+
+  const squashBounce = (node, x, y, baseScale, token) =>
+    new Promise((resolve) => {
+      const start = performance.now();
+      const dur = 110;
+      const tick = (now) => {
+        if (token !== animToken) {
+          resolve();
+          return;
+        }
+        const t = Math.min(1, (now - start) / dur);
+        const bounce = Math.sin(t * Math.PI);
+        setTransform(node, x, y, baseScale * (1 + bounce * 0.15), baseScale * (1 - bounce * 0.13));
+        if (t < 1) {
+          window.requestAnimationFrame(tick);
+        } else {
+          setTransform(node, x, y, baseScale, baseScale);
+          resolve();
+        }
+      };
+      window.requestAnimationFrame(tick);
+    });
+
+  const cancelAnimation = () => {
+    animToken += 1;
+    animating = false;
+    if (calloutTimer !== null) {
+      window.clearTimeout(calloutTimer);
+      calloutTimer = null;
+    }
+    if (shakeTimer !== null) {
+      window.clearTimeout(shakeTimer);
+      shakeTimer = null;
+    }
+    if (confettiTimer !== null) {
+      window.clearTimeout(confettiTimer);
+      confettiTimer = null;
+    }
+    const frame = container.closest('.board-frame');
+    if (frame) frame.classList.remove('is-shaking');
+    overlay.innerHTML = '';
+    highlightLayer.innerHTML = '';
+    previewLayer.innerHTML = '';
+    fxBackLayer.innerHTML = '';
+    fxFrontLayer.innerHTML = '';
+    calloutLayer.innerHTML = '';
+    confettiLayer.innerHTML = '';
+  };
+
+  const animateMove = async (color, tokenIndex, fromPos, toPos, onStepSound, opts = {}) => {
+    if (isReducedMotion()) {
+      return true;
+    }
+
+    const path = getMovePathCoords(color, tokenIndex, fromPos, toPos).map(([px, py]) => rot(px, py));
+    if (path.length === 0) return true;
+
+    const key = `${color}-${tokenIndex}`;
+    const node = tokenNodes.get(key);
+    if (!node) return true;
+
+    const myToken = ++animToken;
+    animating = true;
+    overlay.innerHTML = '';
+    highlightLayer.innerHTML = '';
+    previewLayer.innerHTML = '';
+    stakesLayer.innerHTML = '';
+    tokensLayer.appendChild(node);
+
+    const pal = PIECE_PALETTE[color];
+    let [curX, curY] = rot(...getTokenGridCoords(color, tokenIndex, fromPos));
+    const isEntering = fromPos < 0 && toPos === 0;
+    const isHighPayoff = Boolean(
+      (opts.captured && opts.captured.length > 0) ||
+      opts.finishedToken ||
+      opts.suspense === 'clutch'
+    );
+
+    if (isEntering) {
+      const [tx, ty] = path[0];
+      await animateArc(node, curX, curY, tx, ty, 0.85, 0.96, 240, myToken);
+      if (myToken !== animToken) return false;
+      onStepSound?.(0);
+      spawnRipple(tx, ty, pal.fill, 0.78);
+      await squashBounce(node, tx, ty, 0.96, myToken);
+      if (myToken !== animToken) return false;
+    } else {
+      for (let i = 0; i < path.length; i += 1) {
+        if (myToken !== animToken) return false;
+        const [tx, ty] = path[i];
+        const isLast = i === path.length - 1;
+        const isCrescendo = isHighPayoff && i >= Math.max(0, path.length - 2);
+        const targetScale = toPos === FINISH_POS && isLast ? 0.64 : 0.96;
+        const hopLift = isCrescendo ? 0.62 : 0.38;
+        const hopDur = isCrescendo ? 168 : 104;
+        await animateArc(node, curX, curY, tx, ty, hopLift, targetScale, hopDur, myToken);
+        if (myToken !== animToken) return false;
+        onStepSound?.(i);
+        if (isLast) {
+          spawnRipple(tx, ty, pal.fill, isHighPayoff ? 0.82 : 0.66);
+          await squashBounce(node, tx, ty, targetScale, myToken);
+          if (myToken !== animToken) return false;
+        }
+        curX = tx;
+        curY = ty;
+      }
+    }
+
+    // Handle capture dramatic sequence (hitstop + burst + shake + victim flies back to yard)
+    const [endX, endY] = path[path.length - 1];
+    if (opts.captured && opts.captured.length > 0) {
+      spawnBurst(endX, endY, 'capture', pal.fill);
+      triggerShake();
+      await new Promise((r) => window.setTimeout(r, 95));
+      if (myToken !== animToken) return false;
+
+      const returnJobs = opts.captured.map((hit) => {
+        const vNode = tokenNodes.get(`${hit.color}-${hit.tokenIndex}`);
+        if (!vNode) return Promise.resolve();
+        tokensLayer.appendChild(vNode);
+        const [hx, hy] = rot(...getTokenGridCoords(hit.color, hit.tokenIndex, -1));
+        return animateArc(vNode, endX, endY, hx, hy, 1.15, 0.96, 360, myToken).then(() =>
+          squashBounce(vNode, hx, hy, 0.96, myToken)
+        );
+      });
+      await Promise.all(returnJobs);
+      if (myToken !== animToken) return false;
+    } else if (opts.finishedToken) {
+      spawnBurst(endX, endY, 'home', pal.fill);
+    } else if (opts.landedSafe) {
+      spawnBurst(endX, endY, 'safe', '#F8DA16');
+    }
+
+    if (myToken === animToken) {
+      animating = false;
+    }
+    return myToken === animToken;
+  };
+
+  return {
+    render,
+    animateMove,
+    cancelAnimation,
+    setRotation,
+    getRotation: () => rotation,
+    showCallout,
+    showReaction,
+    fireVictoryConfetti,
+    isAnimating: () => animating,
+  };
+}

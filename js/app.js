@@ -1,0 +1,2796 @@
+/**
+ * Ludo Game application controller.
+ * Coordinates pure Ludo engine, SVG board renderer, Web Audio feedback,
+ * and Free4Talk OWNER-authoritative TCP synchronization.
+ */
+
+import {
+  COLORS,
+  COLOR_META,
+  DEFAULT_RULES,
+  FINISH_POS,
+  TOKENS_PER_PLAYER,
+  BOT_STYLES,
+  BOT_STYLE_LABELS,
+  DICE_MODE_LABELS,
+  MAX_CHARGE,
+  createLobbyState,
+  createFreshTokens,
+  startGame,
+  resetToLobby,
+  getLegalMoves,
+  getFormatTokenCount,
+  getFinishedTokenCount,
+  getRollStakes,
+  applyRoll,
+  applyChoiceRoll,
+  selectChoiceDie,
+  applyMove,
+  chooseBotMove,
+  chooseBotDieOption,
+  shouldBotUseCharge,
+  getTotalRollHistogram,
+  computeMatchAwards,
+  activeSeatColors,
+} from './ludo-engine.js';
+import { createBoardRenderer } from './ui-board.js';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js';
+import { createSoundEngine } from './sound.js';
+
+const STORAGE_THEME = 'royal_ludo_theme';
+const STORAGE_MUTED = 'royal_ludo_muted';
+const STORAGE_VOLUME = 'royal_ludo_volume';
+const STORAGE_ROTATION = 'royal_ludo_rotation';
+const STORAGE_RULES = 'royal_ludo_rules';
+const STORAGE_STATS = 'royal_ludo_stats';
+
+const PIP_LAYOUTS = {
+  1: [[50, 50]],
+  2: [[28, 28], [72, 72]],
+  3: [[28, 28], [50, 50], [72, 72]],
+  4: [[28, 28], [72, 28], [28, 72], [72, 72]],
+  5: [[28, 28], [72, 28], [50, 50], [28, 72], [72, 72]],
+  6: [[28, 24], [72, 24], [28, 50], [72, 50], [28, 76], [72, 76]],
+};
+
+function renderDieSvg(value) {
+  const safeVal = value >= 1 && value <= 6 ? value : 0;
+  if (safeVal === 0) {
+    return `<svg viewBox="0 0 100 100" aria-hidden="true">
+      <rect x="20" y="20" width="60" height="60" rx="12" fill="none" stroke="#6D7B8C" stroke-width="6" stroke-dasharray="10 8"/>
+      <circle cx="50" cy="50" r="8" fill="#6D7B8C"/>
+    </svg>`;
+  }
+  const pips = PIP_LAYOUTS[safeVal]
+    .map(([cx, cy]) => `<circle cx="${cx}" cy="${cy}" r="9.5" fill="#16202E"/>`)
+    .join('');
+  return `<svg viewBox="0 0 100 100" aria-hidden="true">${pips}</svg>`;
+}
+
+function renderShapeSvg(shape) {
+  if (shape === 'diamond') {
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,3 20,12 12,21 4,12" fill="currentColor"/></svg>`;
+  }
+  if (shape === 'triangle') {
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,4 21,19 3,19" fill="currentColor"/></svg>`;
+  }
+  if (shape === 'square') {
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg>`;
+  }
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5" fill="currentColor"/></svg>`;
+}
+
+function renderIconSvg(name) {
+  if (name === 'sound-on') {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9 9 0 0 1 0 14"/></svg>`;
+  }
+  if (name === 'sound-off') {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
+  }
+  if (name === 'moon') {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>`;
+  }
+  if (name === 'sun') {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.9" y1="4.9" x2="6.3" y2="6.3"/><line x1="17.7" y1="17.7" x2="19.1" y2="19.1"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="4.9" y1="19.1" x2="6.3" y2="17.7"/><line x1="17.7" y1="6.3" x2="19.1" y2="4.9"/></svg>`;
+  }
+  if (name === 'lobby') {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>`;
+  }
+  if (name === 'rotate') {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`;
+  }
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.5 2.5 0 0 1 4.9.8c0 1.8-2.4 2.2-2.4 3.8"/><circle cx="12" cy="17.2" r="0.8" fill="currentColor"/></svg>`;
+}
+
+const REACTION_LABELS = {
+  nice: 'Nice!',
+  oops: 'Oops',
+  revenge: 'Revenge',
+  clutch: 'Clutch!',
+};
+
+const dom = {
+  matchModeBadge: document.getElementById('match-mode-badge'),
+  connStatus: document.getElementById('conn-status'),
+  btnSound: document.getElementById('btn-sound'),
+  soundIcon: document.getElementById('sound-icon'),
+  soundLabel: document.getElementById('sound-label'),
+  soundVolume: document.getElementById('sound-volume'),
+  btnRotate: document.getElementById('btn-rotate'),
+  rotateIcon: document.getElementById('rotate-icon'),
+  btnTheme: document.getElementById('btn-theme'),
+  themeIcon: document.getElementById('theme-icon'),
+  themeLabel: document.getElementById('theme-label'),
+  btnRules: document.getElementById('btn-rules'),
+  rulesIcon: document.getElementById('rules-icon'),
+  btnResync: document.getElementById('btn-resync'),
+  btnLobby: document.getElementById('btn-lobby'),
+  lobbyIcon: document.getElementById('lobby-icon'),
+  noticeBanner: document.getElementById('notice-banner'),
+  noticeText: document.getElementById('notice-text'),
+  noticeAction: document.getElementById('notice-action'),
+  minimizedView: document.getElementById('minimized-view'),
+  minEmblem: document.getElementById('min-emblem'),
+  minTitle: document.getElementById('min-title'),
+  minSub: document.getElementById('min-sub'),
+  minDie: document.getElementById('min-die'),
+  boardMount: document.getElementById('board-mount'),
+  boardCaption: document.getElementById('board-caption'),
+  loadingPanel: document.getElementById('loading-panel'),
+  turnPanel: document.getElementById('turn-panel'),
+  turnEmblem: document.getElementById('turn-emblem'),
+  turnPlayer: document.getElementById('turn-player'),
+  turnMeta: document.getElementById('turn-meta'),
+  stakesBanner: document.getElementById('stakes-banner'),
+  diceZone: document.getElementById('dice-zone'),
+  btnRoll: document.getElementById('btn-roll'),
+  dieFace: document.getElementById('die-face'),
+  rollPrimary: document.getElementById('roll-primary'),
+  rollSecondary: document.getElementById('roll-secondary'),
+  choiceZone: document.getElementById('choice-zone'),
+  btnChoice0: document.getElementById('btn-choice-0'),
+  btnChoice1: document.getElementById('btn-choice-1'),
+  choiceFace0: document.getElementById('choice-face-0'),
+  choiceFace1: document.getElementById('choice-face-1'),
+  choiceMeta0: document.getElementById('choice-meta-0'),
+  choiceMeta1: document.getElementById('choice-meta-1'),
+  chargeZone: document.getElementById('charge-zone'),
+  chargePips: document.getElementById('charge-pips'),
+  btnFocusRoll: document.getElementById('btn-focus-roll'),
+  turnTimer: document.getElementById('turn-timer'),
+  turnTimerVal: document.getElementById('turn-timer-val'),
+  turnTimerFill: document.getElementById('turn-timer-fill'),
+  turnHint: document.getElementById('turn-hint'),
+  btnUndo: document.getElementById('btn-undo'),
+  reactionsRow: document.getElementById('reactions-row'),
+  lobbyPanel: document.getElementById('lobby-panel'),
+  lobbyNote: document.getElementById('lobby-note'),
+  localPresets: document.getElementById('local-presets'),
+  lobbySeats: document.getElementById('lobby-seats'),
+  rulesFieldset: document.getElementById('rules-fieldset'),
+  optDiceMode: document.getElementById('opt-dice-mode'),
+  optMatchFormat: document.getElementById('opt-match-format'),
+  optTripleSix: document.getElementById('opt-triple-six'),
+  optAutoMove: document.getElementById('opt-auto-move'),
+  optCaptureBonus: document.getElementById('opt-capture-bonus'),
+  optFinishBonus: document.getElementById('opt-finish-bonus'),
+  optTeamMode: document.getElementById('opt-team-mode'),
+  optFirstWinner: document.getElementById('opt-first-winner'),
+  optCharge: document.getElementById('opt-charge'),
+  optBlockade: document.getElementById('opt-blockade'),
+  rowSeatsLocked: document.getElementById('row-seats-locked'),
+  optSeatsLocked: document.getElementById('opt-seats-locked'),
+  optTurnTimer: document.getElementById('opt-turn-timer'),
+  lobbyError: document.getElementById('lobby-error'),
+  lobbyStats: document.getElementById('lobby-stats'),
+  btnStart: document.getElementById('btn-start'),
+  playersPanel: document.getElementById('players-panel'),
+  playerList: document.getElementById('player-list'),
+  roomRosterPanel: document.getElementById('room-roster-panel'),
+  roomRosterNote: document.getElementById('room-roster-note'),
+  roomRosterList: document.getElementById('room-roster-list'),
+  logPanel: document.getElementById('log-panel'),
+  moveLog: document.getElementById('move-log'),
+  victoryDialog: document.getElementById('victory-dialog'),
+  victoryTitle: document.getElementById('victory-title'),
+  victorySub: document.getElementById('victory-sub'),
+  standingsList: document.getElementById('standings-list'),
+  victoryAwards: document.getElementById('victory-awards'),
+  victoryHistogram: document.getElementById('victory-histogram'),
+  victoryStats: document.getElementById('victory-stats'),
+  btnPlayAgain: document.getElementById('btn-play-again'),
+  btnVictoryLobby: document.getElementById('btn-victory-lobby'),
+  btnVictoryClose: document.getElementById('btn-victory-close'),
+  rulesDialog: document.getElementById('rules-dialog'),
+  btnRulesClose: document.getElementById('btn-rules-close'),
+  confirmLobbyDialog: document.getElementById('confirm-lobby-dialog'),
+  btnConfirmLobbyYes: document.getElementById('btn-confirm-lobby-yes'),
+  btnConfirmLobbyNo: document.getElementById('btn-confirm-lobby-no'),
+  liveAnnouncer: document.getElementById('live-announcer'),
+};
+
+const sound = createSoundEngine();
+
+const app = {
+  mode: 'connecting', // 'connecting' | 'f4t' | 'local'
+  me: { id: 'local-owner', role: ROLE.OWNER },
+  participants: [],
+  displayMode: DISPLAY_MODE.NORMAL,
+  ownerMissing: false,
+  state: createLobbyState('local-owner'),
+  moveHistory: [],
+  botTimer: null,
+  autoMoveTimer: null,
+  turnTimerInterval: null,
+  turnDeadline: 0,
+  turnDurationMs: 0,
+  lastTickSec: -1,
+  rollingAnim: false,
+  diceRollToken: 0,
+  moveAnimToken: 0,
+  displayDice: 0,
+  lastVictorySeq: -1,
+  lastNoticeAction: null,
+  theme: 'light',
+  boardRotation: 0,
+  undoStack: [],
+  consecutiveTimeouts: {},
+  stats: { games: 0, wins: 0, captures: 0 },
+  lastTurnSoundSeq: -1,
+  meReceived: false,
+  readyPending: false,
+  hostSessionId: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+  lastSyncedSessionId: '',
+  syncedFromOwner: false,
+  guestReceivedRollStart: false,
+  guestSyncQueue: Promise.resolve(),
+  lastQueuedSyncSeq: -1,
+  lastQueuedSyncPhase: '',
+  lastProcessedRollKey: '',
+  rollRecoveryTimer: null,
+  lastReactionSentAt: 0,
+  reactionCooldownByPeer: new Map(),
+};
+
+const iframeCache = new Map();
+
+function readStorage(key, fallback) {
+  try {
+    const val = window.localStorage.getItem(key);
+    return val === null ? fallback : val;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStorage(key, value) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota / iframe restrictions.
+  }
+}
+
+function readJsonStorage(key, fallback) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonStorage(key, value) {
+  writeStorage(key, JSON.stringify(value));
+}
+
+function loadSavedRules() {
+  const saved = readJsonStorage(STORAGE_RULES, null);
+  if (!saved || typeof saved !== 'object') return { ...DEFAULT_RULES };
+  return {
+    ...DEFAULT_RULES,
+    diceMode: ['bag', 'fair', 'director'].includes(saved.diceMode) ? saved.diceMode : DEFAULT_RULES.diceMode,
+    matchFormat: ['classic', 'open', 'sprint'].includes(saved.matchFormat) ? saved.matchFormat : DEFAULT_RULES.matchFormat,
+    tripleSixForfeit: typeof saved.tripleSixForfeit === 'boolean' ? saved.tripleSixForfeit : DEFAULT_RULES.tripleSixForfeit,
+    autoMoveSingle: typeof saved.autoMoveSingle === 'boolean' ? saved.autoMoveSingle : DEFAULT_RULES.autoMoveSingle,
+    captureBonus: typeof saved.captureBonus === 'boolean' ? saved.captureBonus : DEFAULT_RULES.captureBonus,
+    finishBonus: typeof saved.finishBonus === 'boolean' ? saved.finishBonus : DEFAULT_RULES.finishBonus,
+    teamMode: Boolean(saved.teamMode),
+    firstWinnerEnds: Boolean(saved.firstWinnerEnds),
+    chargeEnabled: Boolean(saved.chargeEnabled),
+    blockadeEnabled: Boolean(saved.blockadeEnabled),
+    turnTimerSec: [0, 15, 20, 30].includes(Number(saved.turnTimerSec)) ? Number(saved.turnTimerSec) : DEFAULT_RULES.turnTimerSec,
+    seatsLocked: false,
+  };
+}
+
+function saveRulesToStorage() {
+  if (!isAuthority()) return;
+  const { seatsLocked: _ignored, ...persistable } = app.state.rules;
+  writeJsonStorage(STORAGE_RULES, persistable);
+}
+
+function applySavedRulesToLobby(state) {
+  state.rules = loadSavedRules();
+  state.tokens = createFreshTokens(state.rules.matchFormat);
+  return state;
+}
+
+function pushUndoSnapshot() {
+  if (app.mode !== 'local' || app.state.phase !== 'playing') return;
+  const seat = app.state.seats[app.state.currentColor];
+  if (!seat || seat.type !== 'human') return;
+  app.undoStack.push({
+    state: JSON.parse(JSON.stringify(app.state)),
+    moveHistory: app.moveHistory.slice(),
+    displayDice: app.displayDice,
+  });
+  if (app.undoStack.length > 10) app.undoStack.shift();
+}
+
+function executeUndo() {
+  if (app.mode !== 'local' || app.state.phase !== 'playing' || app.undoStack.length === 0) return;
+  clearTimers();
+  cancelAnimations();
+  const snap = app.undoStack.pop();
+  app.state = snap.state;
+  app.moveHistory = snap.moveHistory;
+  app.displayDice = snap.displayDice;
+  renderAll();
+  scheduleAutomation();
+}
+
+function recordMatchStats(state) {
+  if (!state || state.phase !== 'finished') return;
+  const winner = state.rankings?.[0];
+  let myWon = false;
+  let myCaps = 0;
+  for (const c of COLORS) {
+    const seat = state.seats?.[c];
+    if (!seat || seat.type !== 'human') continue;
+    if (app.mode === 'local' || seat.ownerId === app.me.id) {
+      myCaps += state.capturesCount?.[c] || 0;
+      if (winner === c || (state.rules?.teamMode && state.rankings?.slice(0, 2).includes(c))) {
+        myWon = true;
+      }
+    }
+  }
+  app.stats = {
+    games: (app.stats.games || 0) + 1,
+    wins: (app.stats.wins || 0) + (myWon ? 1 : 0),
+    captures: (app.stats.captures || 0) + myCaps,
+  };
+  writeJsonStorage(STORAGE_STATS, app.stats);
+}
+
+function applyTheme(theme) {
+  app.theme = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', app.theme);
+  writeStorage(STORAGE_THEME, app.theme);
+  iframeCache.clear(); // Refresh Free4Talk name iframe color for dark/light readability.
+  updateToolbarButtons();
+  renderAll();
+}
+
+function updateToolbarButtons() {
+  const isDark = app.theme === 'dark';
+  dom.themeIcon.innerHTML = renderIconSvg(isDark ? 'sun' : 'moon');
+  dom.themeLabel.textContent = isDark ? 'Daylight' : 'Evening';
+  dom.btnTheme.setAttribute('aria-pressed', String(isDark));
+  dom.btnTheme.setAttribute('aria-label', isDark ? 'Switch to daylight theme' : 'Switch to evening theme');
+
+  const userMuted = sound.isUserMuted();
+  const minMuted = app.displayMode === DISPLAY_MODE.MINIMIZED;
+  dom.soundIcon.innerHTML = renderIconSvg(userMuted || minMuted ? 'sound-off' : 'sound-on');
+  dom.soundLabel.textContent = userMuted ? 'Muted' : 'Sound';
+  dom.btnSound.setAttribute('aria-pressed', String(userMuted));
+  dom.btnSound.setAttribute('aria-label', userMuted ? 'Unmute sound effects' : 'Mute sound effects');
+
+  dom.rulesIcon.innerHTML = renderIconSvg('help');
+  dom.lobbyIcon.innerHTML = renderIconSvg('lobby');
+  if (dom.rotateIcon) dom.rotateIcon.innerHTML = renderIconSvg('rotate');
+  if (dom.soundVolume) dom.soundVolume.value = String(Math.round(sound.getVolume() * 100));
+}
+
+function announce(text) {
+  if (!text) return;
+  dom.liveAnnouncer.textContent = '';
+  window.setTimeout(() => {
+    dom.liveAnnouncer.textContent = text;
+  }, 20);
+}
+
+function pushLog(message) {
+  if (!message) return;
+  if (app.moveHistory[0] === message) return;
+  app.moveHistory.unshift(message);
+  if (app.moveHistory.length > 30) {
+    app.moveHistory.length = 30;
+  }
+}
+
+function clearTimers() {
+  app.diceRollToken += 1;
+  app.rollingAnim = false;
+  app.guestReceivedRollStart = false;
+  dom.dieFace.classList.remove('is-rolling');
+  if (app.botTimer !== null) {
+    window.clearTimeout(app.botTimer);
+    app.botTimer = null;
+  }
+  if (app.autoMoveTimer !== null) {
+    window.clearTimeout(app.autoMoveTimer);
+    app.autoMoveTimer = null;
+  }
+  stopTurnTimer();
+}
+
+function cancelAnimations() {
+  app.diceRollToken += 1;
+  app.moveAnimToken += 1;
+  app.rollingAnim = false;
+  app.guestReceivedRollStart = false;
+  clearRollRecoveryTimer();
+  dom.dieFace.classList.remove('is-rolling', 'is-six', 'is-miss');
+  board.cancelAnimation();
+}
+
+function stopTurnTimer() {
+  if (app.turnTimerInterval !== null) {
+    window.clearInterval(app.turnTimerInterval);
+    app.turnTimerInterval = null;
+  }
+  app.turnDeadline = 0;
+  app.turnDurationMs = 0;
+  app.lastTickSec = -1;
+  dom.turnTimer.hidden = true;
+  dom.turnTimer.classList.remove('is-warning', 'is-urgent');
+}
+
+function updateTurnTimerBar() {
+  if (!app.turnDeadline || !app.turnDurationMs) {
+    dom.turnTimer.hidden = true;
+    return;
+  }
+  const remainMs = Math.max(0, app.turnDeadline - Date.now());
+  const remainSec = Math.ceil(remainMs / 1000);
+  const pct = Math.max(0, Math.min(100, (remainMs / app.turnDurationMs) * 100));
+
+  dom.turnTimer.hidden = false;
+  dom.turnTimerVal.textContent = `${remainSec}s`;
+  dom.turnTimerFill.style.width = `${pct.toFixed(1)}%`;
+  dom.turnTimer.classList.toggle('is-warning', remainSec <= 6 && remainSec > 3);
+  dom.turnTimer.classList.toggle('is-urgent', remainSec <= 3);
+
+  if (remainSec > 0 && remainSec <= 5 && remainSec !== app.lastTickSec) {
+    app.lastTickSec = remainSec;
+    if (isLocalUsersTurn()) {
+      sound.playTick(remainSec <= 3);
+    }
+  }
+
+  if (remainMs <= 0) {
+    stopTurnTimer();
+    if (!isAuthority() || app.state.phase !== 'playing' || app.rollingAnim || board.isAnimating()) {
+      return;
+    }
+    const color = app.state.currentColor;
+    const seat = app.state.seats[color];
+    app.consecutiveTimeouts[color] = (app.consecutiveTimeouts[color] || 0) + 1;
+    if (
+      app.mode === 'f4t' &&
+      seat?.type === 'human' &&
+      seat.ownerId &&
+      seat.ownerId !== app.me.id &&
+      app.consecutiveTimeouts[color] >= 2
+    ) {
+      replaceSeatWithBot(color, { reason: 'AFK' });
+      return;
+    }
+    if (app.state.turnPhase === 'roll') {
+      board.showCallout('Time up, auto-roll', 'miss');
+      executeRoll();
+    } else if (app.state.turnPhase === 'choose_die') {
+      const optIdx = chooseBotDieOption(app.state);
+      board.showCallout('Time up, auto-pick', 'miss');
+      executeSelectDie(optIdx);
+    } else if (app.state.turnPhase === 'move') {
+      const choice = chooseBotMove(app.state);
+      if (choice !== null) {
+        board.showCallout('Time up, auto-move', 'miss');
+        executeMove(choice);
+      }
+    }
+  }
+}
+
+function clearRollRecoveryTimer() {
+  if (app.rollRecoveryTimer !== null) {
+    window.clearTimeout(app.rollRecoveryTimer);
+    app.rollRecoveryTimer = null;
+  }
+}
+
+function startGuestRollRecovery() {
+  clearRollRecoveryTimer();
+  app.rollRecoveryTimer = window.setTimeout(() => {
+    app.rollRecoveryTimer = null;
+    if (app.mode !== 'f4t' || isAuthority()) return;
+    app.rollingAnim = false;
+    app.guestReceivedRollStart = false;
+    dom.dieFace.classList.remove('is-rolling');
+    renderAll();
+    const ownerId = findOwnerId();
+    if (ownerId) {
+      bridge.sendTcp(ownerId, { type: 'HELLO_REQUEST' });
+    }
+  }, 3500);
+}
+
+function startTurnTimer(syncedDeadlineMs = 0) {
+  stopTurnTimer();
+  const limitSec = Number(app.state.rules.turnTimerSec) || 0;
+  if (limitSec <= 0) return;
+  if (app.state.phase !== 'playing' || app.ownerMissing) return;
+  if (app.rollingAnim || board.isAnimating()) return;
+  const seat = app.state.seats[app.state.currentColor];
+  if (!seat || seat.type !== 'human') return;
+  if (!isAuthority() && syncedDeadlineMs <= 0) return;
+
+  const maxMs = limitSec * 1000;
+  app.turnDurationMs = maxMs;
+  if (syncedDeadlineMs > Date.now()) {
+    app.turnDeadline = Math.min(syncedDeadlineMs, Date.now() + maxMs);
+  } else if (isAuthority()) {
+    app.turnDeadline = Date.now() + maxMs;
+  } else {
+    return;
+  }
+  app.lastTickSec = -1;
+  updateTurnTimerBar();
+  app.turnTimerInterval = window.setInterval(updateTurnTimerBar, 150);
+}
+
+function isAuthority() {
+  if (app.mode === 'local') return true;
+  if (app.mode === 'f4t') return app.me.role === ROLE.OWNER;
+  return false;
+}
+
+function getOtherParticipants() {
+  return app.participants.map((p) => p.id).filter((id) => id && id !== app.me.id);
+}
+
+function findOwnerId() {
+  const owner = app.participants.find((p) => p.role === ROLE.OWNER);
+  return owner ? owner.id : null;
+}
+
+function sanitizeStateForGuest(state) {
+  if (!state || typeof state !== 'object') return state;
+  const { diceBags: _hiddenBags, ...publicState } = state;
+  return publicState;
+}
+
+function broadcastState() {
+  if (app.mode !== 'f4t' || !isAuthority()) return;
+  const targets = getOtherParticipants();
+  if (targets.length === 0) return;
+  bridge.sendTcp(targets, {
+    type: 'STATE_SYNC',
+    sessionId: app.hostSessionId,
+    state: sanitizeStateForGuest(app.state),
+    history: app.moveHistory.slice(0, 30),
+    turnEndsAt: app.turnDeadline > Date.now() ? app.turnDeadline : 0,
+  });
+}
+
+function broadcastTurnTimer() {
+  if (app.mode !== 'f4t' || !isAuthority()) return;
+  if (app.state.phase !== 'playing' || app.turnDeadline <= Date.now()) return;
+  const targets = getOtherParticipants();
+  if (targets.length === 0) return;
+  bridge.sendTcp(targets, {
+    type: 'TURN_TIMER',
+    seq: app.state.seq,
+    turnEndsAt: app.turnDeadline,
+  });
+}
+
+function getProfileElement(type, id, styleKey) {
+  const cacheKey = `${type}:${id}:${app.theme}:${styleKey}`;
+  if (iframeCache.has(cacheKey)) {
+    return iframeCache.get(cacheKey);
+  }
+  const color = app.theme === 'dark' ? '#F4F7FB' : '#16202E';
+  const node =
+    type === 'avatar'
+      ? bridge.createClientIframe('avatar', id, { width: '28px', height: '28px' })
+      : bridge.createClientIframe('name', id, {
+          fontSize: '13px',
+          fontWeight: '600',
+          color,
+          lineHeight: '20px',
+          whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          maxWidth: '140px',
+        });
+  iframeCache.set(cacheKey, node);
+  return node;
+}
+
+function seatDisplayName(color) {
+  const seat = app.state.seats[color];
+  const meta = COLOR_META[color];
+  if (seat.type === 'empty') return `${meta.name} (Open)`;
+  if (seat.type === 'bot') return `${meta.name} Bot`;
+  if (app.mode === 'local') return `${meta.name} Player`;
+  if (seat.ownerId === app.me.id) return `${meta.name} (You)`;
+  return meta.name;
+}
+
+function isLocalUsersTurn() {
+  if (app.state.phase !== 'playing') return false;
+  if (app.ownerMissing) return false;
+  const seat = app.state.seats[app.state.currentColor];
+  if (!seat || seat.type !== 'human') return false;
+  if (app.mode === 'local') return true;
+  return seat.ownerId === app.me.id;
+}
+
+function playEventSound(ev, { skipRollFeedback = false } = {}) {
+  if (!ev) return;
+  switch (ev.type) {
+    case 'capture':
+      sound.playCapture(ev.captureStreak || 1, Boolean(ev.isRevenge));
+      if (ev.chargeReadyVictim) sound.playChargeReady();
+      break;
+    case 'safe':
+      sound.playSafe();
+      break;
+    case 'home':
+    case 'player_finished':
+      sound.playHome();
+      break;
+    case 'match_finished':
+      sound.playVictory();
+      break;
+    case 'triple_six':
+      if (!skipRollFeedback) sound.playForfeit();
+      break;
+    case 'no_moves':
+      if (ev.nearMiss) {
+        if (!skipRollFeedback) sound.playNearMiss();
+      } else if (ev.chargeReady) {
+        sound.playChargeReady();
+      }
+      break;
+    case 'rolled':
+      if (ev.nearMiss && !skipRollFeedback) sound.playNearMiss();
+      break;
+    case 'moved':
+      if (ev.leadChanged) sound.playLeadChange();
+      break;
+    default:
+      break;
+  }
+}
+
+function showNotice(text, { isError = false, actionLabel = '', onAction = null } = {}) {
+  if (!text) {
+    dom.noticeBanner.hidden = true;
+    app.lastNoticeAction = null;
+    return;
+  }
+  dom.noticeText.textContent = text;
+  dom.noticeBanner.classList.toggle('is-error', isError);
+  if (actionLabel && typeof onAction === 'function') {
+    dom.noticeAction.textContent = actionLabel;
+    dom.noticeAction.hidden = false;
+    app.lastNoticeAction = onAction;
+  } else {
+    dom.noticeAction.hidden = true;
+    app.lastNoticeAction = null;
+  }
+  dom.noticeBanner.hidden = false;
+}
+
+function showLobbyError(msg) {
+  if (!msg) {
+    dom.lobbyError.hidden = true;
+    dom.lobbyError.textContent = '';
+    return;
+  }
+  dom.lobbyError.textContent = msg;
+  dom.lobbyError.hidden = false;
+}
+
+const board = createBoardRenderer(dom.boardMount, (tokenIndex) => {
+  handleMoveRequest(tokenIndex);
+});
+
+function pruneDepartedSeats(state) {
+  if (app.mode !== 'f4t') return false;
+  const presentIds = new Set(app.participants.map((p) => p.id));
+  let changed = false;
+  for (const color of COLORS) {
+    const seat = state.seats[color];
+    if (seat.type === 'human' && seat.ownerId && seat.ownerId !== app.me.id && !presentIds.has(seat.ownerId)) {
+      seat.type = 'empty';
+      seat.ownerId = null;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+const bridge = createFree4TalkBridge({
+  onMe(me) {
+    const prevRole = app.me.role;
+    const wasConnectedF4t = app.mode === 'f4t';
+    app.me = me;
+    app.meReceived = true;
+    app.mode = 'f4t';
+    app.ownerMissing = false;
+    if (me.role === ROLE.OWNER && app.state.seats.ruby.ownerId === 'local-owner') {
+      applySavedRulesToLobby(app.state);
+      app.state.seats.ruby.ownerId = me.id;
+      app.state.seats.ruby.type = 'human';
+      // Default to 1 human + 1 bot so a solo room owner can immediately test or wait for friends.
+      app.state.seats.saffron.type = 'bot';
+      app.state.seats.saffron.ownerId = null;
+      app.state.seq += 1;
+    } else if (me.role === ROLE.GUEST && !app.syncedFromOwner) {
+      // Clear local preview seat IDs so guests see waiting state until OWNER sync arrives.
+      app.state.seats.ruby.type = 'empty';
+      app.state.seats.ruby.ownerId = null;
+      app.state.seats.saffron.type = 'empty';
+      app.state.seats.saffron.ownerId = null;
+    }
+    updateConnectionLabel();
+    if (app.readyPending) {
+      app.readyPending = false;
+      if (app.me.role === ROLE.OWNER) {
+        broadcastState();
+      } else {
+        const ownerId = findOwnerId();
+        if (ownerId) {
+          bridge.sendTcp(ownerId, { type: 'HELLO_REQUEST' });
+        }
+      }
+      scheduleAutomation();
+    }
+    renderAll();
+    // If Free4Talk promotes a guest to OWNER mid-match, resume authority cleanly.
+    if (wasConnectedF4t && prevRole === ROLE.GUEST && me.role === ROLE.OWNER && app.state.phase === 'playing') {
+      clearRollRecoveryTimer();
+      app.rollingAnim = false;
+      app.guestReceivedRollStart = false;
+      dom.dieFace.classList.remove('is-rolling');
+      scheduleAutomation();
+      broadcastState();
+    }
+  },
+
+  onParticipantList(list) {
+    app.participants = Array.isArray(list) ? list : [];
+
+    if (isAuthority() && app.mode === 'f4t' && app.meReceived) {
+      // Ensure OWNER keeps or drops departed guest seats cleanly.
+      let changed = false;
+      if (app.state.phase === 'lobby') {
+        changed = pruneDepartedSeats(app.state);
+      }
+      if (changed) {
+        app.state.seq += 1;
+        pushLog('A participant left the lobby. Their seat is open.');
+      }
+      // Send fresh state to all current participants (covers late joiners).
+      broadcastState();
+    } else if (app.mode === 'f4t' && app.meReceived && app.me.role === ROLE.GUEST) {
+      const hasOwner = app.participants.some((p) => p.role === ROLE.OWNER);
+      const wasOwnerMissing = app.ownerMissing;
+      app.ownerMissing = !hasOwner;
+      if (app.ownerMissing) {
+        clearRollRecoveryTimer();
+        stopTurnTimer();
+        app.rollingAnim = false;
+        app.guestReceivedRollStart = false;
+        dom.dieFace.classList.remove('is-rolling');
+        app.lastQueuedSyncSeq = -1;
+        app.lastQueuedSyncPhase = '';
+        showNotice(
+          'The room host closed Ludo Game. Updates are paused until the host reopens the app.',
+          {
+            isError: false,
+            actionLabel: 'Switch to Local Practice',
+            onAction: switchToLocalPractice,
+          }
+        );
+      } else if (wasOwnerMissing) {
+        showNotice('');
+        const ownerId = findOwnerId();
+        if (ownerId) {
+          bridge.sendTcp(ownerId, { type: 'HELLO_REQUEST' });
+        }
+      }
+    }
+
+    renderAll();
+  },
+
+  onDisplayMode(displayMode) {
+    app.displayMode = displayMode;
+    const isMin = displayMode === DISPLAY_MODE.MINIMIZED;
+    document.body.classList.toggle('is-minimized', isMin);
+    dom.minimizedView.hidden = !isMin;
+    sound.setMinimizedMuted(isMin);
+    if (isMin) {
+      if (dom.rulesDialog.open) dom.rulesDialog.close();
+      if (dom.victoryDialog.open) dom.victoryDialog.close();
+      if (dom.confirmLobbyDialog.open) dom.confirmLobbyDialog.close();
+    } else {
+      renderAll();
+    }
+    updateToolbarButtons();
+    renderMinimized();
+  },
+
+  onReady() {
+    app.mode = 'f4t';
+    updateConnectionLabel();
+    if (!app.meReceived) {
+      app.readyPending = true;
+      renderAll();
+      return;
+    }
+    if (app.me.role === ROLE.OWNER) {
+      broadcastState();
+    } else {
+      const ownerId = findOwnerId();
+      if (ownerId) {
+        bridge.sendTcp(ownerId, { type: 'HELLO_REQUEST' });
+      }
+    }
+    renderAll();
+    scheduleAutomation();
+  },
+
+  onMessage(from, data) {
+    if (!data || typeof data !== 'object') return;
+    if (app.mode !== 'f4t') return;
+
+    if (isAuthority()) {
+      handleOwnerMessage(from, data);
+    } else {
+      handleGuestMessage(from, data);
+    }
+  },
+
+  onStandalone() {
+    if (app.mode !== 'connecting') return;
+    app.mode = 'local';
+    app.me = { id: 'local-owner', role: ROLE.OWNER };
+    app.state = applySavedRulesToLobby(createLobbyState('local-owner'));
+    app.undoStack = [];
+    app.consecutiveTimeouts = {};
+    app.displayDice = 0;
+    updateConnectionLabel();
+    showNotice('');
+    renderAll();
+  },
+});
+
+function switchToLocalPractice() {
+  clearTimers();
+  cancelAnimations();
+  if (dom.victoryDialog.open) dom.victoryDialog.close();
+  if (dom.confirmLobbyDialog.open) dom.confirmLobbyDialog.close();
+  if (dom.rulesDialog.open) dom.rulesDialog.close();
+  app.mode = 'local';
+  app.ownerMissing = false;
+  app.me = { id: 'local-owner', role: ROLE.OWNER };
+  app.state = applySavedRulesToLobby(createLobbyState('local-owner'));
+  app.moveHistory = [];
+  app.undoStack = [];
+  app.consecutiveTimeouts = {};
+  app.displayDice = 0;
+  app.lastVictorySeq = -1;
+  app.lastTurnSoundSeq = -1;
+  app.lastSyncedSessionId = '';
+  app.syncedFromOwner = false;
+  app.lastQueuedSyncSeq = -1;
+  app.lastQueuedSyncPhase = '';
+  app.lastProcessedRollKey = '';
+  showNotice('Playing a local practice copy on this device.');
+  updateConnectionLabel();
+  renderAll();
+}
+
+function updateConnectionLabel() {
+  if (app.mode === 'connecting') {
+    dom.connStatus.textContent = 'Connecting to Free4Talk...';
+  } else if (app.mode === 'local') {
+    dom.connStatus.textContent = 'Local preview (pass and play or bots)';
+  } else if (app.me.role === ROLE.OWNER) {
+    dom.connStatus.textContent = 'Free4Talk room (host)';
+  } else {
+    dom.connStatus.textContent = 'Free4Talk room (guest)';
+  }
+}
+
+function handleOwnerMessage(from, msg) {
+  // Always trust `from` from Free4Talk postMessage, never any sender ID inside `msg`.
+  if (msg.type === 'HELLO_REQUEST') {
+    bridge.sendTcp(from, {
+      type: 'STATE_SYNC',
+      sessionId: app.hostSessionId,
+      state: sanitizeStateForGuest(app.state),
+      history: app.moveHistory.slice(0, 30),
+      turnEndsAt: app.turnDeadline > Date.now() ? app.turnDeadline : 0,
+    });
+    return;
+  }
+
+  if (msg.type === 'JOIN_SEAT' && app.state.phase === 'lobby') {
+    if (app.state.rules?.seatsLocked) return;
+    const color = msg.color;
+    if (!COLORS.includes(color)) return;
+    const seat = app.state.seats[color];
+    if (seat.type !== 'empty') return;
+    // Remove player from any previous seat first.
+    for (const c of COLORS) {
+      if (app.state.seats[c].type === 'human' && app.state.seats[c].ownerId === from) {
+        app.state.seats[c].type = 'empty';
+        app.state.seats[c].ownerId = null;
+        app.state.seats[c].ready = false;
+      }
+    }
+    seat.type = 'human';
+    seat.ownerId = from;
+    seat.ready = false;
+    app.state.seq += 1;
+    pushLog(`A player joined the ${COLOR_META[color].name} seat.`);
+    broadcastState();
+    renderAll();
+    return;
+  }
+
+  if (msg.type === 'LEAVE_SEAT' && app.state.phase === 'lobby') {
+    const color = msg.color;
+    if (!COLORS.includes(color)) return;
+    const seat = app.state.seats[color];
+    if (seat.type === 'human' && seat.ownerId === from) {
+      seat.type = 'empty';
+      seat.ownerId = null;
+      seat.ready = false;
+      app.state.seq += 1;
+      broadcastState();
+      renderAll();
+    }
+    return;
+  }
+
+  if (msg.type === 'TOGGLE_READY' && app.state.phase === 'lobby') {
+    const color = msg.color;
+    if (!COLORS.includes(color)) return;
+    const seat = app.state.seats[color];
+    if (seat.type === 'human' && seat.ownerId === from) {
+      seat.ready = !seat.ready;
+      app.state.seq += 1;
+      broadcastState();
+      renderAll();
+    }
+    return;
+  }
+
+  if (msg.type === 'RECLAIM_SEAT' && app.state.phase === 'playing') {
+    const color = msg.color;
+    if (!COLORS.includes(color)) return;
+    const seat = app.state.seats[color];
+    if (seat && seat.type === 'bot' && seat.replacedOwnerId === from) {
+      seat.type = 'human';
+      seat.ownerId = from;
+      seat.replacedOwnerId = null;
+      app.consecutiveTimeouts[color] = 0;
+      app.state.seq += 1;
+      pushLog(`${COLOR_META[color].name} reclaimed their seat.`);
+      announce(`${COLOR_META[color].name} reclaimed their seat.`);
+      renderAll();
+      if (app.state.currentColor === color && !app.rollingAnim && !board.isAnimating()) {
+        scheduleAutomation();
+      }
+      broadcastState();
+    }
+    return;
+  }
+
+  if (msg.type === 'ROLL_DICE' && app.state.phase === 'playing') {
+    const seat = app.state.seats[app.state.currentColor];
+    if (seat.type === 'human' && seat.ownerId === from && app.state.turnPhase === 'roll') {
+      app.consecutiveTimeouts[app.state.currentColor] = 0;
+      executeRoll();
+    }
+    return;
+  }
+
+  if (msg.type === 'CHOICE_ROLL' && app.state.phase === 'playing') {
+    const seat = app.state.seats[app.state.currentColor];
+    if (seat.type === 'human' && seat.ownerId === from && app.state.turnPhase === 'roll') {
+      app.consecutiveTimeouts[app.state.currentColor] = 0;
+      executeChoiceRoll();
+    }
+    return;
+  }
+
+  if (msg.type === 'SELECT_DIE' && app.state.phase === 'playing') {
+    const seat = app.state.seats[app.state.currentColor];
+    const optIdx = Number(msg.optionIndex);
+    if (
+      seat.type === 'human' &&
+      seat.ownerId === from &&
+      app.state.turnPhase === 'choose_die' &&
+      (optIdx === 0 || optIdx === 1)
+    ) {
+      app.consecutiveTimeouts[app.state.currentColor] = 0;
+      executeSelectDie(optIdx);
+    }
+    return;
+  }
+
+  if (msg.type === 'REACTION' && typeof msg.reactionId === 'string') {
+    if (!REACTION_LABELS[msg.reactionId]) return;
+    const now = Date.now();
+    const last = app.reactionCooldownByPeer.get(from) || 0;
+    if (now - last < 1500) return;
+    app.reactionCooldownByPeer.set(from, now);
+    const seatColor = COLORS.find(
+      (c) => app.state.seats[c].type === 'human' && app.state.seats[c].ownerId === from
+    ) || null;
+    showIncomingReaction(seatColor, msg.reactionId);
+    const targets = getOtherParticipants().filter((id) => id !== from);
+    if (targets.length > 0) {
+      bridge.sendUdp(targets, {
+        type: 'REACTION',
+        color: seatColor,
+        reactionId: msg.reactionId,
+      });
+    }
+    return;
+  }
+
+  if (msg.type === 'MOVE_TOKEN' && app.state.phase === 'playing') {
+    const seat = app.state.seats[app.state.currentColor];
+    const idx = Number(msg.tokenIndex);
+    if (
+      seat.type === 'human' &&
+      seat.ownerId === from &&
+      app.state.turnPhase === 'move' &&
+      Number.isInteger(idx) &&
+      idx >= 0 &&
+      idx < TOKENS_PER_PLAYER
+    ) {
+      app.consecutiveTimeouts[app.state.currentColor] = 0;
+      executeMove(idx);
+    }
+  }
+}
+
+function handleGuestMessage(from, msg) {
+  const ownerId = findOwnerId();
+  if (ownerId && from !== ownerId) return; // Only accept authoritative state from OWNER.
+
+  if (msg.type === 'REACTION' && typeof msg.reactionId === 'string' && REACTION_LABELS[msg.reactionId]) {
+    const c = COLORS.includes(msg.color) ? msg.color : null;
+    showIncomingReaction(c, msg.reactionId);
+    return;
+  }
+
+  if (msg.type === 'TURN_TIMER') {
+    const turnEndsAt = Number(msg.turnEndsAt) || 0;
+    if (
+      msg.seq === app.state.seq &&
+      app.state.phase === 'playing' &&
+      turnEndsAt > Date.now() &&
+      !app.rollingAnim &&
+      !board.isAnimating()
+    ) {
+      startTurnTimer(turnEndsAt);
+    }
+    return;
+  }
+
+  if (msg.type === 'ROLL_START' && app.state.phase === 'playing') {
+    stopTurnTimer();
+    app.rollingAnim = true;
+    app.guestReceivedRollStart = true;
+    dom.dieFace.classList.remove('is-six', 'is-miss');
+    dom.dieFace.classList.add('is-rolling');
+    sound.playDiceShake(msg.suspense || 'normal');
+    startGuestRollRecovery();
+    return;
+  }
+
+  if (msg.type === 'STATE_SYNC' && msg.state && typeof msg.state === 'object') {
+    const incoming = msg.state;
+    const incomingSessionId = typeof msg.sessionId === 'string' ? msg.sessionId : '';
+    const isNewHostSession =
+      Boolean(incomingSessionId) &&
+      Boolean(app.lastSyncedSessionId) &&
+      incomingSessionId !== app.lastSyncedSessionId;
+    if (isNewHostSession) {
+      app.syncedFromOwner = false;
+      app.lastQueuedSyncSeq = -1;
+      app.lastQueuedSyncPhase = '';
+      app.lastProcessedRollKey = '';
+    }
+    if (
+      app.syncedFromOwner &&
+      incoming.seq <= app.lastQueuedSyncSeq &&
+      incoming.phase === app.lastQueuedSyncPhase
+    ) {
+      return;
+    }
+    if (incomingSessionId) {
+      app.lastSyncedSessionId = incomingSessionId;
+    }
+    app.lastQueuedSyncSeq = incoming.seq;
+    app.lastQueuedSyncPhase = incoming.phase;
+    const historyCopy = Array.isArray(msg.history) ? msg.history.slice(0, 30) : null;
+    const syncedTurnEndsAt = Number(msg.turnEndsAt) || 0;
+
+    app.guestSyncQueue = app.guestSyncQueue
+      .then(() => applyGuestStateSync(incoming, historyCopy, syncedTurnEndsAt, isNewHostSession))
+      .catch(() => {
+        clearRollRecoveryTimer();
+        app.rollingAnim = false;
+        dom.dieFace.classList.remove('is-rolling');
+      });
+  }
+}
+
+async function applyGuestStateSync(incoming, historyCopy, syncedTurnEndsAt, isNewHostSession = false) {
+  clearRollRecoveryTimer();
+  const prevPhase = app.state.phase;
+  const prevTurnPhase = app.state.turnPhase;
+  const prevMoveSeq = app.state.lastMove ? app.state.lastMove.seq : -1;
+  const nextMove = incoming.lastMove;
+  const isInitialGuestSync = !app.syncedFromOwner || isNewHostSession;
+  if (isNewHostSession) {
+    cancelAnimations();
+  }
+  app.syncedFromOwner = true;
+
+  if (historyCopy) {
+    app.moveHistory = historyCopy;
+  }
+
+  // Close stale dialogs automatically when host starts a new game or returns to lobby.
+  if (incoming.phase !== 'finished') {
+    if (dom.victoryDialog.open) dom.victoryDialog.close();
+    if (prevPhase === 'finished' || incoming.phase === 'lobby' || isNewHostSession) {
+      app.lastVictorySeq = -1;
+    }
+  }
+  if (incoming.phase === 'lobby' && dom.confirmLobbyDialog.open) {
+    dom.confirmLobbyDialog.close();
+  }
+
+  const ev = incoming.lastEvent;
+  const isRollEventType =
+    Boolean(ev) &&
+    (ev.type === 'rolled' || ev.type === 'no_moves' || ev.type === 'triple_six');
+  const rollKey = isRollEventType
+    ? `${incoming.seq}:${incoming.rollCount || 0}:${ev.type}:${ev.dice || 0}`
+    : '';
+  const fromChoice = prevTurnPhase === 'choose_die' && incoming.turnPhase !== 'choose_die';
+  const isNewRollEvent =
+    !isInitialGuestSync &&
+    !fromChoice &&
+    isRollEventType &&
+    Boolean(ev.dice) &&
+    rollKey !== app.lastProcessedRollKey;
+
+  if (isNewRollEvent) {
+    app.lastProcessedRollKey = rollKey;
+    const quickFinish = Boolean(app.guestReceivedRollStart);
+    app.guestReceivedRollStart = false;
+    await runDiceTumble(ev.dice, ev.type, quickFinish, ev.suspense || 'normal', ev.nearMiss || null);
+  } else {
+    if (fromChoice && isRollEventType) {
+      app.lastProcessedRollKey = rollKey;
+      app.rollingAnim = false;
+      app.guestReceivedRollStart = false;
+      dom.dieFace.classList.remove('is-rolling');
+      sound.playDiceLand(ev.dice);
+      if (ev.type === 'triple_six') {
+        board.showCallout('Three 6s, pass', 'miss');
+      } else if (ev.type === 'no_moves') {
+        board.showCallout(ev.nearMiss ? 'Missed by 1!' : `Rolled ${ev.dice}, no moves`, 'miss');
+      } else if (ev.dice === 6) {
+        board.showCallout('SIX! Bonus roll', 'six');
+      } else if (ev.nearMiss) {
+        board.showCallout(ev.nearMiss.kind === 'match_point' ? 'Missed win by 1!' : 'Missed capture by 1!', 'miss');
+      }
+    } else if (app.rollingAnim && (incoming.turnPhase === 'choose_die' || incoming.phase !== 'playing')) {
+      app.rollingAnim = false;
+      app.guestReceivedRollStart = false;
+      dom.dieFace.classList.remove('is-rolling');
+    } else if (isInitialGuestSync && isRollEventType) {
+      app.lastProcessedRollKey = rollKey;
+    }
+    if (!isInitialGuestSync && nextMove && nextMove.seq > prevMoveSeq && incoming.phase !== 'lobby') {
+      await board.animateMove(
+        nextMove.color,
+        nextMove.tokenIndex,
+        nextMove.fromPos,
+        nextMove.toPos,
+        (stepIdx) => sound.playStep(stepIdx),
+        {
+          captured: nextMove.captured,
+          finishedToken: nextMove.finishedToken,
+          landedSafe: ev && ev.landedSafe,
+          suspense: nextMove.isRevenge || ev?.type === 'match_finished' ? 'clutch' : 'normal',
+        }
+      );
+      if (ev && ev.type !== 'enter') {
+        showEventCallout(ev);
+      }
+    }
+  }
+
+  app.state = incoming;
+  app.displayDice = incoming.dice || (isRollEventType && ev?.dice ? ev.dice : 0);
+  playEventSound(ev, { skipRollFeedback: isNewRollEvent });
+  announce(ev ? ev.message : '');
+  maybePlayTurnAlert();
+  renderAll();
+  if (app.state.phase === 'playing' && !app.rollingAnim && !board.isAnimating()) {
+    startTurnTimer(syncedTurnEndsAt);
+  } else {
+    stopTurnTimer();
+  }
+}
+
+function showIncomingReaction(color, reactionId) {
+  const label = REACTION_LABELS[reactionId];
+  if (!label) return;
+  const prefix = color && COLOR_META[color] ? COLOR_META[color].name : 'Spectator';
+  const text = `${prefix}: ${label}`;
+  board.showReaction(text, color && COLOR_META[color] ? color : 'neutral');
+  sound.playReaction();
+  announce(text);
+}
+
+function showEventCallout(ev) {
+  if (!ev) return;
+  if (ev.type === 'capture') {
+    if (ev.isRevenge) {
+      board.showCallout('Revenge! Bonus roll', 'capture');
+    } else if ((ev.captureStreak || 0) >= 2) {
+      board.showCallout(`${ev.captureStreak}x Streak! Bonus roll`, 'capture');
+    } else {
+      board.showCallout('Captured! Bonus roll', 'capture');
+    }
+  } else if (ev.type === 'home' || ev.type === 'player_finished') {
+    board.showCallout('Home! Bonus roll', 'home');
+  } else if (ev.type === 'safe') {
+    board.showCallout('Safe star', 'safe');
+  } else if (ev.type === 'triple_six') {
+    board.showCallout('Three 6s, pass', 'miss');
+  } else if (ev.type === 'no_moves') {
+    board.showCallout(ev.nearMiss ? 'Missed by 1!' : 'No legal moves', 'miss');
+  } else if (ev.type === 'enter') {
+    board.showCallout('In play! Roll again', 'six');
+  } else if (ev.type === 'moved' && ev.leadChanged) {
+    board.showCallout('New leader!', 'safe');
+  }
+}
+
+async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = false, suspense = 'normal', nearMiss = null) {
+  const token = ++app.diceRollToken;
+  const reduced =
+    window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  app.rollingAnim = true;
+  dom.btnRoll.disabled = true;
+  dom.dieFace.classList.remove('is-six', 'is-miss');
+  dom.dieFace.classList.add('is-rolling');
+  if (!quickFinish) {
+    sound.playDiceShake(suspense);
+  }
+
+  if (!reduced) {
+    const isTense = suspense === 'high' || suspense === 'clutch';
+    const intervals = quickFinish
+      ? (isTense ? [80, 120, 165] : [60, 90])
+      : (isTense ? [48, 60, 74, 92, 118, 155, 205] : [42, 52, 62, 74, 90, 110]);
+    let lastFace = 0;
+    for (const ms of intervals) {
+      if (token !== app.diceRollToken) return false;
+      let face = Math.floor(Math.random() * 6) + 1;
+      if (face === lastFace) face = (face % 6) + 1;
+      lastFace = face;
+      app.displayDice = face;
+      dom.dieFace.innerHTML = renderDieSvg(face);
+      dom.rollPrimary.textContent = isTense ? 'Big roll...' : 'Rolling...';
+      dom.rollSecondary.textContent = isTense ? 'High stakes' : 'Tossing die...';
+      await new Promise((r) => window.setTimeout(r, ms));
+    }
+  }
+
+  if (token !== app.diceRollToken) return false;
+
+  app.displayDice = finalValue;
+  dom.dieFace.classList.remove('is-rolling');
+  dom.dieFace.innerHTML = renderDieSvg(finalValue);
+  sound.playDiceLand(finalValue);
+
+  if (outcomeType === 'triple_six') {
+    dom.dieFace.classList.add('is-miss');
+    sound.playForfeit();
+    board.showCallout('Three 6s, pass', 'miss');
+    await new Promise((r) => window.setTimeout(r, reduced ? 260 : 720));
+  } else if (outcomeType === 'no_moves') {
+    dom.dieFace.classList.add('is-miss');
+    if (nearMiss) {
+      sound.playNearMiss();
+      board.showCallout(nearMiss.kind === 'match_point' ? 'Missed win by 1!' : 'Missed capture by 1!', 'miss');
+    } else {
+      board.showCallout(`Rolled ${finalValue}, no moves`, 'miss');
+    }
+    await new Promise((r) => window.setTimeout(r, reduced ? 220 : 640));
+  } else if (finalValue === 6) {
+    dom.dieFace.classList.add('is-six');
+    board.showCallout('SIX! Bonus roll', 'six');
+    await new Promise((r) => window.setTimeout(r, reduced ? 120 : 280));
+  } else if (nearMiss) {
+    sound.playNearMiss();
+    board.showCallout(nearMiss.kind === 'match_point' ? 'Missed win by 1!' : 'Missed capture by 1!', 'miss');
+    await new Promise((r) => window.setTimeout(r, reduced ? 120 : 420));
+  } else {
+    await new Promise((r) => window.setTimeout(r, reduced ? 60 : 160));
+  }
+
+  if (token !== app.diceRollToken) {
+    return false;
+  }
+  app.rollingAnim = false;
+  window.setTimeout(() => {
+    if (token === app.diceRollToken) {
+      dom.dieFace.classList.remove('is-six', 'is-miss');
+    }
+  }, 420);
+  return true;
+}
+
+function maybePlayTurnAlert() {
+  if (app.mode === 'f4t' && isLocalUsersTurn() && app.state.turnPhase === 'roll') {
+    if (app.lastTurnSoundSeq !== app.state.seq) {
+      app.lastTurnSoundSeq = app.state.seq;
+      sound.playTurnAlert();
+    }
+  }
+}
+
+function handleRollRequest() {
+  sound.unlock();
+  if (app.state.phase !== 'playing' || app.state.turnPhase !== 'roll') return;
+  if (board.isAnimating() || app.rollingAnim) return;
+  if (!isLocalUsersTurn()) return;
+
+  if (app.mode === 'f4t' && !isAuthority()) {
+    const ownerId = findOwnerId();
+    if (ownerId) {
+      stopTurnTimer();
+      app.rollingAnim = true;
+      dom.btnRoll.disabled = true;
+      dom.dieFace.classList.add('is-rolling');
+      bridge.sendTcp(ownerId, { type: 'ROLL_DICE' });
+      startGuestRollRecovery();
+    }
+    return;
+  }
+
+  app.consecutiveTimeouts[app.state.currentColor] = 0;
+  pushUndoSnapshot();
+  executeRoll();
+}
+
+function handleMoveRequest(tokenIndex) {
+  sound.unlock();
+  if (app.state.phase !== 'playing' || app.state.turnPhase !== 'move') return;
+  if (board.isAnimating() || app.rollingAnim) return;
+  if (!isLocalUsersTurn()) return;
+
+  if (app.mode === 'f4t' && !isAuthority()) {
+    const ownerId = findOwnerId();
+    if (ownerId) {
+      stopTurnTimer();
+      bridge.sendTcp(ownerId, { type: 'MOVE_TOKEN', tokenIndex });
+    }
+    return;
+  }
+
+  app.consecutiveTimeouts[app.state.currentColor] = 0;
+  pushUndoSnapshot();
+  executeMove(tokenIndex);
+}
+
+function handleChoiceRollRequest() {
+  sound.unlock();
+  if (app.state.phase !== 'playing' || app.state.turnPhase !== 'roll') return;
+  if (!app.state.rules.chargeEnabled) return;
+  if ((app.state.charge?.[app.state.currentColor] || 0) < MAX_CHARGE) return;
+  if (board.isAnimating() || app.rollingAnim) return;
+  if (!isLocalUsersTurn()) return;
+
+  if (app.mode === 'f4t' && !isAuthority()) {
+    const ownerId = findOwnerId();
+    if (ownerId) {
+      stopTurnTimer();
+      bridge.sendTcp(ownerId, { type: 'CHOICE_ROLL' });
+    }
+    return;
+  }
+
+  app.consecutiveTimeouts[app.state.currentColor] = 0;
+  pushUndoSnapshot();
+  executeChoiceRoll();
+}
+
+function handleSelectDieRequest(optionIndex) {
+  sound.unlock();
+  if (app.state.phase !== 'playing' || app.state.turnPhase !== 'choose_die') return;
+  if (board.isAnimating() || app.rollingAnim) return;
+  if (!isLocalUsersTurn()) return;
+
+  if (app.mode === 'f4t' && !isAuthority()) {
+    const ownerId = findOwnerId();
+    if (ownerId) {
+      stopTurnTimer();
+      bridge.sendTcp(ownerId, { type: 'SELECT_DIE', optionIndex });
+    }
+    return;
+  }
+
+  app.consecutiveTimeouts[app.state.currentColor] = 0;
+  pushUndoSnapshot();
+  executeSelectDie(optionIndex);
+}
+
+function executeChoiceRoll() {
+  if (app.rollingAnim || board.isAnimating()) return;
+  clearTimers();
+  const res = applyChoiceRoll(app.state);
+  if (res.error) return;
+  if (app.mode === 'f4t' && isAuthority()) {
+    const targets = getOtherParticipants();
+    if (targets.length > 0) {
+      bridge.sendTcp(targets, { type: 'ROLL_START', suspense: 'high' });
+    }
+  }
+  sound.playDiceShake('high');
+  app.state = res.state;
+  pushLog(res.event ? res.event.message : '');
+  announce(res.event ? res.event.message : '');
+  renderAll();
+  scheduleAutomation();
+  broadcastState();
+}
+
+async function executeSelectDie(optionIndex) {
+  if (app.rollingAnim || board.isAnimating()) return;
+  clearTimers();
+  const res = selectChoiceDie(app.state, optionIndex);
+  if (res.error) return;
+
+  const rolledValue = res.event ? res.event.dice : res.state.dice;
+  const outcomeType = res.event ? res.event.type : 'rolled';
+  const suspense = res.event?.suspense || 'normal';
+  const nearMiss = res.event?.nearMiss || null;
+
+  app.state = res.state;
+  app.displayDice = res.state.dice || rolledValue;
+  sound.playDiceLand(rolledValue);
+  if (outcomeType === 'triple_six') {
+    sound.playForfeit();
+    board.showCallout('Three 6s, pass', 'miss');
+  } else if (outcomeType === 'no_moves') {
+    if (nearMiss) {
+      sound.playNearMiss();
+      board.showCallout(nearMiss.kind === 'match_point' ? 'Missed win by 1!' : 'Missed capture by 1!', 'miss');
+    } else {
+      board.showCallout(`Rolled ${rolledValue}, no moves`, 'miss');
+    }
+  } else if (rolledValue === 6) {
+    board.showCallout('SIX! Bonus roll', 'six');
+  } else if (nearMiss) {
+    sound.playNearMiss();
+    board.showCallout(nearMiss.kind === 'match_point' ? 'Missed win by 1!' : 'Missed capture by 1!', 'miss');
+  }
+  pushLog(res.event ? res.event.message : '');
+  announce(res.event ? res.event.message : '');
+  renderAll();
+  scheduleAutomation();
+  broadcastState();
+}
+
+function handleReactionClick(reactionId) {
+  sound.unlock();
+  if (!REACTION_LABELS[reactionId]) return;
+  if (app.state.phase === 'lobby' && app.mode === 'connecting') return;
+  const now = Date.now();
+  if (now - app.lastReactionSentAt < 1500) return;
+  app.lastReactionSentAt = now;
+
+  let mySeatColor = null;
+  if (app.mode === 'local') {
+    mySeatColor = app.state.phase === 'playing'
+      ? app.state.currentColor
+      : COLORS.find((c) => app.state.seats[c].type === 'human') || 'ruby';
+  } else {
+    mySeatColor = COLORS.find(
+      (c) => app.state.seats[c].type === 'human' && app.state.seats[c].ownerId === app.me.id
+    ) || null;
+  }
+
+  showIncomingReaction(mySeatColor, reactionId);
+
+  if (app.mode === 'f4t') {
+    if (isAuthority()) {
+      const targets = getOtherParticipants();
+      if (targets.length > 0) {
+        bridge.sendUdp(targets, {
+          type: 'REACTION',
+          color: mySeatColor,
+          reactionId,
+        });
+      }
+    } else {
+      const ownerId = findOwnerId();
+      if (ownerId) {
+        bridge.sendUdp(ownerId, { type: 'REACTION', reactionId });
+      }
+    }
+  }
+}
+
+async function executeRoll() {
+  if (app.rollingAnim || board.isAnimating()) return;
+  clearTimers();
+  const res = applyRoll(app.state);
+  if (res.error) return;
+  const suspense = res.event?.suspense || 'normal';
+  const nearMiss = res.event?.nearMiss || null;
+
+  if (app.mode === 'f4t' && isAuthority()) {
+    const targets = getOtherParticipants();
+    if (targets.length > 0) {
+      bridge.sendTcp(targets, { type: 'ROLL_START', suspense });
+    }
+  }
+
+  const rolledValue = res.event ? res.event.dice : res.state.dice;
+  const outcomeType = res.event ? res.event.type : 'rolled';
+
+  // Run dramatic dice tumble while showing current player's card before advancing turn.
+  const ok = await runDiceTumble(rolledValue, outcomeType, false, suspense, nearMiss);
+  if (!ok) return;
+
+  if (res.event?.chargeReady) {
+    sound.playChargeReady();
+  }
+  app.state = res.state;
+  app.displayDice = res.state.dice || rolledValue;
+  pushLog(res.event ? res.event.message : '');
+  announce(res.event ? res.event.message : '');
+  renderAll();
+  scheduleAutomation();
+  broadcastState();
+}
+
+async function executeMove(tokenIndex) {
+  if (app.rollingAnim || board.isAnimating()) return;
+  clearTimers();
+  const prevState = app.state;
+  const color = prevState.currentColor;
+  const fromPos = prevState.tokens[color][tokenIndex];
+  const res = applyMove(prevState, tokenIndex);
+  if (res.error) return;
+  const toPos = res.state.tokens[color][tokenIndex];
+  const moveInfo = res.state.lastMove;
+  const ev = res.event;
+
+  app.state = res.state;
+  app.displayDice = 0;
+  pushLog(ev ? ev.message : '');
+  broadcastState();
+
+  const moveToken = ++app.moveAnimToken;
+  const completed = await board.animateMove(color, tokenIndex, fromPos, toPos, (stepIdx) => sound.playStep(stepIdx), {
+    captured: moveInfo ? moveInfo.captured : [],
+    finishedToken: moveInfo ? moveInfo.finishedToken : false,
+    landedSafe: ev ? ev.landedSafe : false,
+    suspense: moveInfo?.isRevenge || ev?.type === 'match_finished' ? 'clutch' : 'normal',
+  });
+  if (!completed || moveToken !== app.moveAnimToken) return;
+
+  if (ev && ev.type !== 'enter') {
+    showEventCallout(ev);
+  }
+  playEventSound(ev);
+  announce(ev ? ev.message : '');
+  renderAll();
+  scheduleAutomation();
+  broadcastTurnTimer();
+}
+
+function scheduleAutomation() {
+  clearTimers();
+  if (!isAuthority() || app.state.phase !== 'playing') return;
+
+  const seat = app.state.seats[app.state.currentColor];
+  if (seat.type === 'bot') {
+    if (app.state.turnPhase === 'roll') {
+      app.botTimer = window.setTimeout(() => {
+        if (isAuthority() && app.state.phase === 'playing' && app.state.turnPhase === 'roll') {
+          if (shouldBotUseCharge(app.state)) {
+            executeChoiceRoll();
+          } else {
+            executeRoll();
+          }
+        }
+      }, 480);
+    } else if (app.state.turnPhase === 'choose_die') {
+      app.botTimer = window.setTimeout(() => {
+        if (isAuthority() && app.state.phase === 'playing' && app.state.turnPhase === 'choose_die') {
+          executeSelectDie(chooseBotDieOption(app.state));
+        }
+      }, 520);
+    } else if (app.state.turnPhase === 'move') {
+      app.botTimer = window.setTimeout(() => {
+        if (isAuthority() && app.state.phase === 'playing' && app.state.turnPhase === 'move') {
+          const choice = chooseBotMove(app.state);
+          if (choice !== null) executeMove(choice);
+        }
+      }, 440);
+    }
+    return;
+  }
+
+  // Optional auto-move when human has exactly 1 legal move.
+  if (seat.type === 'human' && app.state.turnPhase === 'move' && app.state.rules.autoMoveSingle) {
+    const legal = getLegalMoves(app.state, app.state.currentColor, app.state.dice);
+    if (legal.length === 1) {
+      app.autoMoveTimer = window.setTimeout(() => {
+        if (
+          isAuthority() &&
+          app.state.phase === 'playing' &&
+          app.state.turnPhase === 'move' &&
+          getLegalMoves(app.state, app.state.currentColor, app.state.dice).length === 1
+        ) {
+          executeMove(legal[0].tokenIndex);
+        }
+      }, 540);
+      return;
+    }
+  }
+
+  startTurnTimer();
+}
+
+function renderLobbyPanel() {
+  const isHost = isAuthority();
+  dom.localPresets.hidden = app.mode !== 'local';
+  dom.rulesFieldset.disabled = !isHost;
+  dom.optDiceMode.value = app.state.rules.diceMode || 'bag';
+  dom.optMatchFormat.value = app.state.rules.matchFormat || 'classic';
+  dom.optTripleSix.checked = app.state.rules.tripleSixForfeit;
+  dom.optAutoMove.checked = app.state.rules.autoMoveSingle;
+  dom.optCaptureBonus.checked = app.state.rules.captureBonus !== false;
+  dom.optFinishBonus.checked = app.state.rules.finishBonus !== false;
+  dom.optTeamMode.checked = Boolean(app.state.rules.teamMode);
+  dom.optFirstWinner.checked = Boolean(app.state.rules.firstWinnerEnds);
+  dom.optCharge.checked = Boolean(app.state.rules.chargeEnabled);
+  dom.optBlockade.checked = Boolean(app.state.rules.blockadeEnabled);
+  dom.rowSeatsLocked.hidden = app.mode !== 'f4t';
+  dom.optSeatsLocked.checked = Boolean(app.state.rules.seatsLocked);
+  dom.optTurnTimer.value = String(app.state.rules.turnTimerSec ?? 20);
+
+  if (app.stats && app.stats.games > 0) {
+    dom.lobbyStats.hidden = false;
+    dom.lobbyStats.textContent = `Local record: ${app.stats.games} match${app.stats.games === 1 ? '' : 'es'}, ${app.stats.wins} win${app.stats.wins === 1 ? '' : 's'}, ${app.stats.captures} capture${app.stats.captures === 1 ? '' : 's'}.`;
+  } else {
+    dom.lobbyStats.hidden = true;
+  }
+
+  if (app.mode === 'local') {
+    dom.lobbyNote.textContent = 'Pick a preset or configure each corner seat, then start the match.';
+  } else if (isHost) {
+    dom.lobbyNote.textContent =
+      app.participants.length <= 1
+        ? 'Only you have Ludo Game open in this room. Play with bots now or wait for room members to open the app.'
+        : 'Assign room members or bots to seats, then start the match.';
+  } else {
+    dom.lobbyNote.textContent = app.state.rules.seatsLocked
+      ? 'Seats are locked by the room host. Waiting for match start.'
+      : 'Claim an open seat, mark Ready, and wait for the room host to start.';
+  }
+
+  const mySeatColor = COLORS.find(
+    (c) => app.state.seats[c].type === 'human' && app.state.seats[c].ownerId === app.me.id
+  );
+  const participantsKey = isHost ? app.participants.map((p) => p.id).join(',') : '';
+  const seatsLocked = Boolean(app.state.rules?.seatsLocked);
+  const existingRows = new Map();
+  for (const row of [...dom.lobbySeats.children]) {
+    if (row.dataset?.color) existingRows.set(row.dataset.color, row);
+  }
+
+  for (const color of COLORS) {
+    const meta = COLOR_META[color];
+    const seat = app.state.seats[color];
+    const identityKey = `${isHost ? 1 : 0}:${seat.type}:${seat.ownerId || ''}:${seat.botStyle || ''}:${seat.ready ? 1 : 0}:${seatsLocked ? 1 : 0}:${app.mode}:${app.theme}:${mySeatColor || ''}:${participantsKey}`;
+    const prevRow = existingRows.get(color);
+    if (prevRow && prevRow.dataset.identity === identityKey) {
+      continue;
+    }
+
+    const row = document.createElement('div');
+    row.className = 'seat-setup-row';
+    row.dataset.color = color;
+    row.dataset.identity = identityKey;
+
+    const emblem = document.createElement('span');
+    emblem.className = `seat-emblem seat-emblem--${color}`;
+    emblem.setAttribute('aria-hidden', 'true');
+    emblem.innerHTML = renderShapeSvg(meta.shape);
+    row.appendChild(emblem);
+
+    const info = document.createElement('div');
+    info.className = 'seat-setup-info';
+    const title = document.createElement('span');
+    title.className = 'seat-setup-title';
+    title.textContent = `${meta.name} (${meta.shape})`;
+    info.appendChild(title);
+
+    const sub = document.createElement('div');
+    sub.className = 'seat-setup-sub';
+    if (seat.type === 'human' && app.mode === 'f4t' && seat.ownerId) {
+      const avSlot = document.createElement('span');
+      avSlot.className = 'player-avatar-slot';
+      avSlot.appendChild(getProfileElement('avatar', seat.ownerId, 'lobby'));
+      const nmSlot = document.createElement('span');
+      nmSlot.className = 'player-name-slot';
+      nmSlot.appendChild(getProfileElement('name', seat.ownerId, 'lobby'));
+      sub.appendChild(avSlot);
+      sub.appendChild(nmSlot);
+    } else if (seat.type === 'human') {
+      sub.textContent = 'Local player';
+    } else if (seat.type === 'bot') {
+      sub.textContent = `Bot (${BOT_STYLE_LABELS[seat.botStyle] || 'Hunter'})`;
+    } else {
+      sub.textContent = 'Seat open';
+    }
+    info.appendChild(sub);
+    row.appendChild(info);
+
+    if (seat.type === 'human' && app.mode === 'f4t' && seat.ready) {
+      const readyPill = document.createElement('span');
+      readyPill.className = 'seat-ready-pill';
+      readyPill.textContent = 'Ready';
+      row.appendChild(readyPill);
+    }
+
+    if (isHost) {
+      const select = document.createElement('select');
+      select.className = 'seat-select';
+      select.id = `seat-select-${color}`;
+      select.name = `seat-${color}`;
+      select.setAttribute('aria-label', `${meta.name} seat assignment`);
+
+      const optEmpty = new Option('Open', 'empty');
+      const optBot = new Option('Bot', 'bot');
+      select.add(optEmpty);
+      select.add(optBot);
+
+      if (app.mode === 'local') {
+        select.add(new Option('Human', 'human'));
+        select.value = seat.type;
+      } else {
+        let guestNum = 0;
+        app.participants.forEach((p) => {
+          const isMe = p.id === app.me.id;
+          if (!isMe) guestNum += 1;
+          const label = isMe ? 'You (Host)' : `Guest ${guestNum}`;
+          select.add(new Option(label, `p:${p.id}`));
+        });
+        if (seat.type === 'human' && seat.ownerId) {
+          const val = `p:${seat.ownerId}`;
+          if (![...select.options].some((o) => o.value === val)) {
+            select.add(new Option('Seated Guest', val));
+          }
+          select.value = val;
+        } else {
+          select.value = seat.type;
+        }
+      }
+
+      select.addEventListener('change', () => {
+        if (app.state.phase !== 'lobby') return;
+        showLobbyError('');
+        const val = select.value;
+        if (val === 'empty' || val === 'bot') {
+          seat.type = val;
+          seat.ownerId = null;
+        } else if (val === 'human') {
+          seat.type = 'human';
+          seat.ownerId = 'local-owner';
+        } else if (val.startsWith('p:')) {
+          const pid = val.slice(2);
+          for (const other of COLORS) {
+            if (other !== color && app.state.seats[other].type === 'human' && app.state.seats[other].ownerId === pid) {
+              app.state.seats[other].type = 'empty';
+              app.state.seats[other].ownerId = null;
+            }
+          }
+          seat.type = 'human';
+          seat.ownerId = pid;
+        }
+        app.state.seq += 1;
+        broadcastState();
+        renderAll();
+        document.getElementById(`seat-select-${color}`)?.focus();
+      });
+      if (seat.type === 'bot') {
+        const styleSelect = document.createElement('select');
+        styleSelect.className = 'bot-style-select';
+        styleSelect.id = `bot-style-${color}`;
+        styleSelect.setAttribute('aria-label', `${meta.name} bot style`);
+        for (const st of BOT_STYLES) {
+          styleSelect.add(new Option(BOT_STYLE_LABELS[st], st));
+        }
+        styleSelect.value = seat.botStyle || 'hunter';
+        styleSelect.addEventListener('change', () => {
+          seat.botStyle = styleSelect.value;
+          app.state.seq += 1;
+          broadcastState();
+          renderAll();
+          document.getElementById(`bot-style-${color}`)?.focus();
+        });
+        row.appendChild(styleSelect);
+      }
+      row.appendChild(select);
+    } else {
+      // Guest controls: claim open seat, toggle ready, or leave own seat
+      if (seat.type === 'human' && seat.ownerId === app.me.id) {
+        const readyBtn = document.createElement('button');
+        readyBtn.type = 'button';
+        readyBtn.className = 'seat-action-btn';
+        readyBtn.textContent = seat.ready ? 'Unready' : 'Ready';
+        readyBtn.addEventListener('click', () => {
+          const ownerId = findOwnerId();
+          if (ownerId) bridge.sendTcp(ownerId, { type: 'TOGGLE_READY', color });
+        });
+        row.appendChild(readyBtn);
+
+        const actionBtn = document.createElement('button');
+        actionBtn.type = 'button';
+        actionBtn.className = 'seat-action-btn';
+        actionBtn.textContent = 'Leave';
+        actionBtn.addEventListener('click', () => {
+          const ownerId = findOwnerId();
+          if (ownerId) bridge.sendTcp(ownerId, { type: 'LEAVE_SEAT', color });
+        });
+        row.appendChild(actionBtn);
+      } else if (seat.type === 'empty' && !seatsLocked) {
+        const actionBtn = document.createElement('button');
+        actionBtn.type = 'button';
+        actionBtn.className = 'seat-action-btn';
+        actionBtn.textContent = mySeatColor ? 'Switch' : 'Sit';
+        actionBtn.addEventListener('click', () => {
+          const ownerId = findOwnerId();
+          if (ownerId) bridge.sendTcp(ownerId, { type: 'JOIN_SEAT', color });
+        });
+        row.appendChild(actionBtn);
+      }
+    }
+
+    if (prevRow) {
+      dom.lobbySeats.replaceChild(row, prevRow);
+    } else {
+      dom.lobbySeats.appendChild(row);
+    }
+  }
+
+  const activeCount = activeSeatColors(app.state).length;
+  dom.btnStart.hidden = !isHost;
+  dom.btnStart.disabled = activeCount < 2;
+  if (isHost && activeCount < 2) {
+    showLobbyError('Activate at least 2 seats to start a match.');
+  } else {
+    showLobbyError('');
+  }
+}
+
+function buildStakesText(state) {
+  if (state.phase !== 'playing' || state.turnPhase !== 'roll') return { text: '', level: 'normal' };
+  const stakes = state.telemetry?.stakes || getRollStakes(state, state.currentColor);
+  if (stakes.matchPointDice.length > 0) {
+    return { text: `Match point: roll ${stakes.matchPointDice.join(' or ')} to win`, level: 'clutch' };
+  }
+  if (stakes.clutchSix) {
+    return { text: 'Two 6s in a row: a third 6 forfeits the turn', level: 'clutch' };
+  }
+  const rev = stakes.hunterTargets.find((t) => t.isRevenge);
+  if (rev) {
+    return { text: `Revenge shot: roll ${rev.die} to capture ${COLOR_META[rev.targetColor].name}`, level: 'clutch' };
+  }
+  if (stakes.hunterTargets.length > 0) {
+    const first = stakes.hunterTargets[0];
+    return { text: `In range: roll ${first.die} to capture ${COLOR_META[first.targetColor].name}`, level: 'high' };
+  }
+  if (stakes.homePointDice.length > 0) {
+    return { text: `Home shot: roll ${stakes.homePointDice.join(' or ')} to score a token`, level: 'high' };
+  }
+  const drought = state.telemetry?.yardDrought?.[state.currentColor] || 0;
+  if (stakes.escapeNeeded && drought >= 3) {
+    return { text: `Yard wait: ${drought} rolls without a 6`, level: 'high' };
+  }
+  return { text: '', level: 'normal' };
+}
+
+function renderTurnCard() {
+  const color = app.state.currentColor;
+  const meta = COLOR_META[color];
+  const seat = app.state.seats[color];
+  const myTurn = isLocalUsersTurn();
+  const isFinished = app.state.phase === 'finished';
+
+  dom.turnPanel.className = `rail-card turn-card turn-card--${color}`;
+  dom.turnEmblem.className = `seat-emblem seat-emblem--${color}`;
+  dom.turnEmblem.innerHTML = renderShapeSvg(meta.shape);
+  dom.turnPlayer.textContent = isFinished
+    ? `${COLOR_META[app.state.rankings[0]].name} wins`
+    : seatDisplayName(color);
+
+  if (isFinished) {
+    dom.turnMeta.textContent = 'Final board state';
+  } else if (seat.type === 'bot') {
+    const style = BOT_STYLE_LABELS[seat.botStyle] || 'Hunter';
+    dom.turnMeta.textContent =
+      app.state.turnPhase === 'roll'
+        ? `${style} bot is rolling`
+        : app.state.turnPhase === 'choose_die'
+          ? `${style} bot is picking a die`
+          : `${style} bot is moving`;
+  } else if (app.state.turnPhase === 'roll') {
+    dom.turnMeta.textContent = myTurn ? 'Your turn to roll' : 'Waiting for roll';
+  } else if (app.state.turnPhase === 'choose_die') {
+    dom.turnMeta.textContent = myTurn ? 'Focus Roll: pick a die' : 'Choosing a die';
+  } else {
+    dom.turnMeta.textContent = myTurn ? `Rolled ${app.state.dice}. Choose a token.` : `Rolled ${app.state.dice}. Choosing move.`;
+  }
+
+  const stakesInfo = buildStakesText(app.state);
+  dom.stakesBanner.hidden = !stakesInfo.text;
+  dom.stakesBanner.textContent = stakesInfo.text;
+  dom.stakesBanner.className = `stakes-banner${stakesInfo.level !== 'normal' ? ` is-${stakesInfo.level}` : ''}`;
+
+  const isChoosing = app.state.turnPhase === 'choose_die' && app.state.pendingChoice;
+  dom.diceZone.hidden = Boolean(isChoosing);
+  dom.choiceZone.hidden = !isChoosing;
+
+  if (isChoosing) {
+    const pc = app.state.pendingChoice;
+    [
+      [dom.btnChoice0, dom.choiceFace0, dom.choiceMeta0],
+      [dom.btnChoice1, dom.choiceFace1, dom.choiceMeta1],
+    ].forEach(([btn, faceEl, metaEl], idx) => {
+      const val = pc.dice[idx];
+      faceEl.innerHTML = renderDieSvg(val);
+      const count = pc.legalCounts?.[idx] ?? 0;
+      let tag = count === 0 ? 'No moves' : `${count} legal`;
+      if (pc.hasFinish?.[idx]) tag = 'Home!';
+      else if (pc.hasCapture?.[idx]) tag = 'Capture!';
+      metaEl.textContent = `Use ${val} (${tag})`;
+      btn.disabled = !myTurn || app.rollingAnim || board.isAnimating();
+    });
+  }
+
+  const showCharge = !isFinished && Boolean(app.state.rules.chargeEnabled);
+  dom.chargeZone.hidden = !showCharge;
+  if (showCharge) {
+    const val = app.state.charge?.[color] || 0;
+    dom.chargePips.setAttribute('aria-label', `${val} of ${MAX_CHARGE} charge`);
+    const pips = [...dom.chargePips.children];
+    pips.forEach((pip, idx) => pip.classList.toggle('is-filled', idx < val));
+    const canFocus = myTurn && app.state.turnPhase === 'roll' && val >= MAX_CHARGE && !app.rollingAnim && !board.isAnimating();
+    dom.btnFocusRoll.hidden = !canFocus;
+  }
+
+  dom.btnRoll.className = `roll-btn roll-btn--${color}`;
+  dom.dieFace.innerHTML = renderDieSvg(app.rollingAnim ? app.displayDice : (app.state.dice || app.displayDice || 0));
+
+  const canRoll =
+    !isFinished && myTurn && app.state.turnPhase === 'roll' && !board.isAnimating() && !app.rollingAnim;
+  dom.btnRoll.disabled = !canRoll;
+
+  if (isFinished) {
+    dom.rollPrimary.textContent = 'Match Over';
+    dom.rollSecondary.textContent = 'Use Play Again or Lobby';
+  } else if (app.state.turnPhase === 'move') {
+    dom.rollPrimary.textContent = `Rolled ${app.state.dice}`;
+    dom.rollSecondary.textContent = myTurn ? 'Select a ringed token on the board' : 'Waiting for move';
+  } else if (canRoll) {
+    dom.rollPrimary.textContent = 'Roll Die';
+    dom.rollSecondary.textContent = app.state.consecutiveSixes > 0
+      ? `Streak: ${app.state.consecutiveSixes} six${app.state.consecutiveSixes === 1 ? '' : 'es'}`
+      : 'Press Space or tap';
+  } else {
+    dom.rollPrimary.textContent = seat.type === 'bot' ? 'Bot Turn' : 'Waiting';
+    dom.rollSecondary.textContent = app.ownerMissing ? 'Host disconnected' : 'Next turn coming up';
+  }
+
+  dom.turnHint.textContent = app.state.lastEvent ? app.state.lastEvent.message : '';
+  dom.btnUndo.hidden = !(app.mode === 'local' && !isFinished && app.undoStack.length > 0);
+  dom.btnUndo.disabled = app.rollingAnim || board.isAnimating();
+}
+
+function replaceSeatWithBot(color, { reason = 'offline' } = {}) {
+  if (!isAuthority() || app.state.phase !== 'playing') return;
+  const seat = app.state.seats[color];
+  if (!seat || seat.type !== 'human') return;
+  seat.replacedOwnerId = seat.ownerId || null;
+  seat.type = 'bot';
+  seat.ownerId = null;
+  seat.botStyle = seat.botStyle || 'hunter';
+  app.consecutiveTimeouts[color] = 0;
+  app.state.seq += 1;
+  const note = reason === 'AFK'
+    ? `${COLOR_META[color].name} timed out twice and switched to a bot.`
+    : `${COLOR_META[color].name} switched to a bot.`;
+  pushLog(note);
+  announce(note);
+  renderAll();
+  if (app.state.currentColor === color && !app.rollingAnim && !board.isAnimating()) {
+    scheduleAutomation();
+  }
+  broadcastState();
+}
+
+function renderPlayersList() {
+  const active = activeSeatColors(app.state);
+  const presentIds = new Set(app.participants.map((p) => p.id));
+  const existing = new Map();
+  for (const li of [...dom.playerList.children]) {
+    existing.set(li.dataset.color, li);
+  }
+  const activeSet = new Set(active);
+  for (const [color, li] of existing.entries()) {
+    if (!activeSet.has(color)) li.remove();
+  }
+
+  active.forEach((color, idx) => {
+    const seat = app.state.seats[color];
+    const meta = COLOR_META[color];
+    const totalTokens = getFormatTokenCount(app.state);
+    const homeCount = getFinishedTokenCount(app.state, color);
+    const rankIdx = app.state.rankings.indexOf(color);
+    const isCurrent = app.state.phase === 'playing' && app.state.currentColor === color;
+    const isOffline =
+      app.mode === 'f4t' &&
+      app.state.phase === 'playing' &&
+      seat.type === 'human' &&
+      Boolean(seat.ownerId) &&
+      !presentIds.has(seat.ownerId);
+    const showBotBtn = isOffline && isAuthority();
+    const canReclaim =
+      app.mode === 'f4t' &&
+      !isAuthority() &&
+      app.state.phase === 'playing' &&
+      seat.type === 'bot' &&
+      seat.replacedOwnerId === app.me.id;
+    const identityKey = `${seat.type}:${seat.ownerId || ''}:${seat.replacedOwnerId || ''}:${seat.botStyle || ''}:${app.mode}:${app.theme}:${isOffline ? 1 : 0}:${showBotBtn ? 1 : 0}:${canReclaim ? 1 : 0}`;
+
+    let li = existing.get(color);
+    if (!li || li.dataset.identity !== identityKey) {
+      if (li) li.remove();
+      li = document.createElement('li');
+      li.dataset.color = color;
+      li.dataset.identity = identityKey;
+
+      const emblem = document.createElement('span');
+      emblem.className = `seat-emblem seat-emblem--${color}`;
+      emblem.setAttribute('aria-hidden', 'true');
+      emblem.innerHTML = renderShapeSvg(meta.shape);
+      li.appendChild(emblem);
+
+      if (seat.type === 'human' && app.mode === 'f4t' && seat.ownerId) {
+        const av = document.createElement('span');
+        av.className = 'player-avatar-slot';
+        av.appendChild(getProfileElement('avatar', seat.ownerId, 'score'));
+        li.appendChild(av);
+      }
+
+      const body = document.createElement('div');
+      body.className = 'player-body';
+      const nameRow = document.createElement('div');
+      nameRow.className = 'player-name-row';
+
+      if (seat.type === 'human' && app.mode === 'f4t' && seat.ownerId) {
+        const nm = document.createElement('span');
+        nm.className = 'player-name-slot';
+        nm.appendChild(getProfileElement('name', seat.ownerId, 'score'));
+        nameRow.appendChild(nm);
+      } else {
+        const nm = document.createElement('span');
+        nm.className = 'player-label';
+        nm.textContent = seatDisplayName(color);
+        nameRow.appendChild(nm);
+      }
+
+      if (seat.type === 'bot') {
+        const stPill = document.createElement('span');
+        stPill.className = 'player-style-pill';
+        stPill.textContent = BOT_STYLE_LABELS[seat.botStyle] || 'Hunter';
+        nameRow.appendChild(stPill);
+      }
+
+      if (isOffline) {
+        const offPill = document.createElement('span');
+        offPill.className = 'player-offline-pill';
+        offPill.textContent = 'Offline';
+        nameRow.appendChild(offPill);
+      }
+
+      const tag = document.createElement('span');
+      tag.className = 'player-role-tag';
+      nameRow.appendChild(tag);
+      body.appendChild(nameRow);
+
+      const prog = document.createElement('div');
+      prog.className = 'player-progress';
+      body.appendChild(prog);
+
+      li.appendChild(body);
+
+      if (showBotBtn) {
+        const botBtn = document.createElement('button');
+        botBtn.type = 'button';
+        botBtn.className = 'seat-action-btn player-replace-btn';
+        botBtn.textContent = 'Use Bot';
+        botBtn.setAttribute('aria-label', `Replace offline ${meta.name} player with a bot`);
+        botBtn.addEventListener('click', () => replaceSeatWithBot(color));
+        li.appendChild(botBtn);
+      } else if (canReclaim) {
+        const reclaimBtn = document.createElement('button');
+        reclaimBtn.type = 'button';
+        reclaimBtn.className = 'seat-action-btn player-replace-btn';
+        reclaimBtn.textContent = 'Reclaim';
+        reclaimBtn.setAttribute('aria-label', `Reclaim ${meta.name} seat from bot`);
+        reclaimBtn.addEventListener('click', () => {
+          const ownerId = findOwnerId();
+          if (ownerId) bridge.sendTcp(ownerId, { type: 'RECLAIM_SEAT', color });
+        });
+        li.appendChild(reclaimBtn);
+      }
+    }
+
+    li.className = `player-item player-item--${color}${isCurrent ? ' is-active' : ''}`;
+    const tag = li.querySelector('.player-role-tag');
+    if (tag) {
+      tag.textContent = isCurrent ? 'Turn' : rankIdx !== -1 ? `#${rankIdx + 1}` : '';
+      tag.hidden = tag.textContent === '';
+    }
+    const prog = li.querySelector('.player-progress');
+    if (prog) {
+      const caps = app.state.capturesCount[color] || 0;
+      const chargeTxt = app.state.rules.chargeEnabled ? `, ${app.state.charge?.[color] || 0}/${MAX_CHARGE} focus` : '';
+      prog.textContent = `${homeCount}/${totalTokens} home, ${caps} capture${caps === 1 ? '' : 's'}${chargeTxt}`;
+    }
+
+    if (dom.playerList.children[idx] !== li) {
+      dom.playerList.insertBefore(li, dom.playerList.children[idx] || null);
+    }
+  });
+}
+
+function renderRoomRoster() {
+  if (app.mode !== 'f4t') {
+    dom.roomRosterPanel.hidden = true;
+    return;
+  }
+  dom.roomRosterPanel.hidden = false;
+  dom.roomRosterNote.textContent = `${app.participants.length} participant${app.participants.length === 1 ? '' : 's'} currently have Ludo Game open.`;
+
+  const existing = new Map();
+  for (const li of [...dom.roomRosterList.children]) {
+    existing.set(li.dataset.pid, li);
+  }
+  const activeIds = new Set(app.participants.map((p) => p.id));
+  for (const [pid, li] of existing.entries()) {
+    if (!activeIds.has(pid)) li.remove();
+  }
+
+  for (const p of app.participants) {
+    const identityKey = `${p.id}:${p.role}:${app.theme}`;
+    let li = existing.get(p.id);
+    if (!li || li.dataset.identity !== identityKey) {
+      if (li) li.remove();
+      li = document.createElement('li');
+      li.className = 'roster-item';
+      li.dataset.pid = p.id;
+      li.dataset.identity = identityKey;
+      const av = document.createElement('span');
+      av.className = 'player-avatar-slot';
+      av.appendChild(getProfileElement('avatar', p.id, 'roster'));
+      const nm = document.createElement('span');
+      nm.className = 'player-name-slot';
+      nm.appendChild(getProfileElement('name', p.id, 'roster'));
+      const roleTag = document.createElement('span');
+      roleTag.className = 'player-role-tag';
+      roleTag.textContent = p.role === ROLE.OWNER ? 'Host' : 'Guest';
+      li.appendChild(av);
+      li.appendChild(nm);
+      li.appendChild(roleTag);
+      dom.roomRosterList.appendChild(li);
+    }
+  }
+}
+
+function renderMoveLog() {
+  dom.moveLog.innerHTML = '';
+  if (app.moveHistory.length === 0) {
+    const li = document.createElement('li');
+    li.textContent = 'No moves yet. Roll the die to begin.';
+    dom.moveLog.appendChild(li);
+    return;
+  }
+  for (const entry of app.moveHistory) {
+    const li = document.createElement('li');
+    li.textContent = entry;
+    dom.moveLog.appendChild(li);
+  }
+}
+
+function renderVictoryDialog() {
+  if (
+    app.state.phase !== 'finished' ||
+    app.lastVictorySeq === app.state.seq ||
+    board.isAnimating() ||
+    app.displayMode === DISPLAY_MODE.MINIMIZED
+  ) {
+    return;
+  }
+  app.lastVictorySeq = app.state.seq;
+  recordMatchStats(app.state);
+
+  const winnerColor = app.state.rankings[0];
+  dom.victoryTitle.textContent = `${COLOR_META[winnerColor].name} wins`;
+  dom.victorySub.textContent = 'All rankings are based on tokens reaching the center triangle.';
+
+  dom.standingsList.innerHTML = '';
+  app.state.rankings.forEach((color, idx) => {
+    const meta = COLOR_META[color];
+    const li = document.createElement('li');
+    li.className = `standing-row${idx === 0 ? ' is-winner' : ''}`;
+
+    const rank = document.createElement('span');
+    rank.className = 'standing-rank';
+    rank.textContent = `#${idx + 1}`;
+    const emblem = document.createElement('span');
+    emblem.className = `seat-emblem seat-emblem--${color}`;
+    emblem.setAttribute('aria-hidden', 'true');
+    emblem.innerHTML = renderShapeSvg(meta.shape);
+    const name = document.createElement('span');
+    name.className = 'standing-name';
+    name.textContent = seatDisplayName(color);
+    const caps = document.createElement('span');
+    caps.className = 'standing-captures';
+    const capNum = app.state.capturesCount[color] || 0;
+    caps.textContent = `${capNum} capture${capNum === 1 ? '' : 's'}`;
+
+    li.appendChild(rank);
+    li.appendChild(emblem);
+    li.appendChild(name);
+    li.appendChild(caps);
+    dom.standingsList.appendChild(li);
+  });
+
+  const awards = computeMatchAwards(app.state);
+  if (awards.length > 0) {
+    dom.victoryAwards.hidden = false;
+    dom.victoryAwards.innerHTML = '<p class="award-heading">Match highlights</p>';
+    for (const aw of awards) {
+      const row = document.createElement('div');
+      row.className = 'award-row';
+      const lbl = document.createElement('span');
+      lbl.className = 'award-label';
+      lbl.textContent = aw.label;
+      const det = document.createElement('span');
+      det.className = 'award-detail';
+      det.textContent = aw.detail;
+      row.appendChild(lbl);
+      row.appendChild(det);
+      dom.victoryAwards.appendChild(row);
+    }
+  } else {
+    dom.victoryAwards.hidden = true;
+  }
+
+  const hist = getTotalRollHistogram(app.state);
+  const maxHist = Math.max(1, ...hist);
+  const diceModeLabel = DICE_MODE_LABELS[app.state.rules.diceMode] || 'Smooth Bag';
+  dom.victoryHistogram.hidden = app.state.rollCount === 0;
+  if (app.state.rollCount > 0) {
+    dom.victoryHistogram.innerHTML = `<p class="hist-heading">Dice fairness (${diceModeLabel})</p>`;
+    const grid = document.createElement('div');
+    grid.className = 'hist-grid';
+    hist.forEach((count, i) => {
+      const col = document.createElement('div');
+      col.className = 'hist-col';
+      const cntEl = document.createElement('span');
+      cntEl.className = 'hist-count';
+      cntEl.textContent = String(count);
+      const bar = document.createElement('div');
+      bar.className = 'hist-bar';
+      bar.style.height = `${Math.max(8, Math.round((count / maxHist) * 42))}px`;
+      const faceEl = document.createElement('span');
+      faceEl.className = 'hist-face';
+      faceEl.textContent = String(i + 1);
+      col.appendChild(cntEl);
+      col.appendChild(bar);
+      col.appendChild(faceEl);
+      grid.appendChild(col);
+    });
+    dom.victoryHistogram.appendChild(grid);
+  }
+
+  dom.victoryStats.textContent = `Total rolls in this match: ${app.state.rollCount}`;
+  dom.btnPlayAgain.hidden = !isAuthority();
+  dom.btnVictoryLobby.hidden = !isAuthority();
+  board.fireVictoryConfetti();
+  if (!dom.victoryDialog.open) {
+    dom.victoryDialog.showModal();
+  }
+}
+
+function renderMinimized() {
+  const color = app.state.currentColor;
+  const meta = COLOR_META[color];
+  dom.minEmblem.className = `seat-emblem seat-emblem--${color}`;
+  dom.minEmblem.innerHTML = renderShapeSvg(meta.shape);
+  dom.minTitle.textContent =
+    app.state.phase === 'lobby'
+      ? 'Ludo Game (Lobby)'
+      : app.state.phase === 'finished'
+        ? `${COLOR_META[app.state.rankings[0]].name} wins`
+        : `${seatDisplayName(color)} turn`;
+  dom.minSub.textContent = 'Audio muted while minimized';
+  dom.minDie.innerHTML = renderDieSvg(app.state.dice || 0);
+}
+
+function renderAll() {
+  const isConnecting = app.mode === 'connecting';
+  const isLobby = app.state.phase === 'lobby';
+  const isActive = app.state.phase === 'playing' || app.state.phase === 'finished';
+
+  dom.loadingPanel.hidden = !isConnecting;
+  dom.lobbyPanel.hidden = isConnecting || !isLobby;
+  dom.turnPanel.hidden = isConnecting || !isActive;
+  dom.playersPanel.hidden = isConnecting || !isActive;
+  dom.logPanel.hidden = isConnecting || !isActive;
+  dom.btnLobby.hidden = isConnecting || !isActive || !isAuthority();
+  dom.btnResync.hidden = isConnecting || app.mode !== 'f4t' || isAuthority();
+
+  if (isActive && !isConnecting) {
+    const dm = DICE_MODE_LABELS[app.state.rules.diceMode] || 'Smooth Bag';
+    const fmt = app.state.rules.matchFormat === 'sprint'
+      ? ' · Sprint'
+      : app.state.rules.matchFormat === 'open'
+        ? ' · Open Start'
+        : '';
+    const teamTag = app.state.rules.teamMode ? ' · 2v2' : '';
+    dom.matchModeBadge.textContent = `${dm}${fmt}${teamTag}`;
+    dom.matchModeBadge.classList.toggle('is-director', app.state.rules.diceMode === 'director');
+    dom.matchModeBadge.hidden = false;
+  } else {
+    dom.matchModeBadge.hidden = true;
+  }
+
+  if (!isConnecting) {
+    if (isLobby) {
+      renderLobbyPanel();
+      dom.boardCaption.textContent = 'Classic board is ready. Configure seats to start.';
+    } else {
+      renderTurnCard();
+      renderPlayersList();
+      renderMoveLog();
+      dom.boardCaption.textContent =
+        app.state.phase === 'finished'
+          ? `${COLOR_META[app.state.rankings[0]].name} won the match.`
+          : app.state.turnPhase === 'move' && isLocalUsersTurn()
+            ? 'Tap a ringed token or press keys 1 to 4 to move.'
+            : `${COLOR_META[app.state.currentColor].name} turn.`;
+    }
+    renderRoomRoster();
+  }
+
+  const legalMoves =
+    app.state.phase === 'playing' && app.state.turnPhase === 'move' && isLocalUsersTurn()
+      ? getLegalMoves(app.state, app.state.currentColor, app.state.dice)
+      : [];
+  board.render(app.state, legalMoves, isLocalUsersTurn());
+
+  renderMinimized();
+  renderVictoryDialog();
+}
+
+/* Event Bindings */
+dom.btnRoll.addEventListener('click', handleRollRequest);
+dom.btnFocusRoll.addEventListener('click', handleChoiceRollRequest);
+dom.btnChoice0.addEventListener('click', () => handleSelectDieRequest(0));
+dom.btnChoice1.addEventListener('click', () => handleSelectDieRequest(1));
+dom.reactionsRow.addEventListener('click', (event) => {
+  const btn = event.target.closest('button[data-react]');
+  if (!btn) return;
+  handleReactionClick(btn.dataset.react);
+});
+
+dom.btnSound.addEventListener('click', () => {
+  const nextMuted = !sound.isUserMuted();
+  sound.setUserMuted(nextMuted);
+  writeStorage(STORAGE_MUTED, String(nextMuted));
+  updateToolbarButtons();
+});
+
+dom.soundVolume.addEventListener('input', () => {
+  const pct = Number(dom.soundVolume.value);
+  if (!Number.isFinite(pct)) return;
+  sound.setVolume(pct / 100);
+  writeStorage(STORAGE_VOLUME, String(pct));
+});
+
+dom.btnRotate.addEventListener('click', () => {
+  app.boardRotation = (app.boardRotation + 1) % 4;
+  board.setRotation(app.boardRotation);
+  writeStorage(STORAGE_ROTATION, String(app.boardRotation));
+  renderAll();
+});
+
+dom.btnResync.addEventListener('click', () => {
+  if (app.mode !== 'f4t' || isAuthority()) return;
+  const ownerId = findOwnerId();
+  if (ownerId) {
+    bridge.sendTcp(ownerId, { type: 'HELLO_REQUEST' });
+  }
+});
+
+dom.btnUndo.addEventListener('click', executeUndo);
+
+dom.btnTheme.addEventListener('click', () => {
+  applyTheme(app.theme === 'dark' ? 'light' : 'dark');
+});
+
+dom.btnRules.addEventListener('click', () => {
+  dom.rulesDialog.showModal();
+});
+
+dom.btnRulesClose.addEventListener('click', () => {
+  dom.rulesDialog.close();
+});
+
+function performReturnToLobby() {
+  clearTimers();
+  cancelAnimations();
+  if (dom.victoryDialog.open) dom.victoryDialog.close();
+  if (dom.confirmLobbyDialog.open) dom.confirmLobbyDialog.close();
+  pruneDepartedSeats(app.state);
+  for (const color of COLORS) {
+    app.state.seats[color].ready = false;
+    app.state.seats[color].replacedOwnerId = null;
+  }
+  app.state = resetToLobby(app.state);
+  app.moveHistory = [];
+  app.undoStack = [];
+  app.consecutiveTimeouts = {};
+  app.displayDice = 0;
+  app.lastVictorySeq = -1;
+  broadcastState();
+  renderAll();
+}
+
+dom.btnLobby.addEventListener('click', () => {
+  if (!isAuthority()) return;
+  if (app.state.phase === 'playing') {
+    dom.confirmLobbyDialog.showModal();
+  } else {
+    performReturnToLobby();
+  }
+});
+
+dom.btnConfirmLobbyYes.addEventListener('click', performReturnToLobby);
+
+dom.btnConfirmLobbyNo.addEventListener('click', () => {
+  dom.confirmLobbyDialog.close();
+});
+
+dom.noticeAction.addEventListener('click', () => {
+  if (typeof app.lastNoticeAction === 'function') {
+    app.lastNoticeAction();
+  }
+});
+
+dom.btnStart.addEventListener('click', () => {
+  if (!isAuthority()) return;
+  cancelAnimations();
+  for (const color of COLORS) {
+    app.state.seats[color].ready = false;
+    app.state.seats[color].replacedOwnerId = null;
+  }
+  const started = startGame(app.state);
+  if (started.error) {
+    showLobbyError(started.error);
+    return;
+  }
+  showLobbyError('');
+  app.state = started.state;
+  app.moveHistory = [started.state.lastEvent.message];
+  app.undoStack = [];
+  app.consecutiveTimeouts = {};
+  app.displayDice = 0;
+  app.lastVictorySeq = -1;
+  announce(started.state.lastEvent.message);
+  broadcastState();
+  renderAll();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  scheduleAutomation();
+});
+
+dom.optDiceMode.addEventListener('change', () => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  app.state.rules.diceMode = dom.optDiceMode.value;
+  app.state.seq += 1;
+  saveRulesToStorage();
+  broadcastState();
+  renderAll();
+});
+
+dom.optMatchFormat.addEventListener('change', () => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  app.state.rules.matchFormat = dom.optMatchFormat.value;
+  app.state.tokens = createFreshTokens(app.state.rules.matchFormat);
+  app.state.seq += 1;
+  saveRulesToStorage();
+  broadcastState();
+  renderAll();
+});
+
+dom.optTripleSix.addEventListener('change', () => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  app.state.rules.tripleSixForfeit = dom.optTripleSix.checked;
+  app.state.seq += 1;
+  saveRulesToStorage();
+  broadcastState();
+});
+
+dom.optAutoMove.addEventListener('change', () => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  app.state.rules.autoMoveSingle = dom.optAutoMove.checked;
+  app.state.seq += 1;
+  saveRulesToStorage();
+  broadcastState();
+});
+
+dom.optCaptureBonus.addEventListener('change', () => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  app.state.rules.captureBonus = dom.optCaptureBonus.checked;
+  app.state.seq += 1;
+  saveRulesToStorage();
+  broadcastState();
+});
+
+dom.optFinishBonus.addEventListener('change', () => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  app.state.rules.finishBonus = dom.optFinishBonus.checked;
+  app.state.seq += 1;
+  saveRulesToStorage();
+  broadcastState();
+});
+
+dom.optTeamMode.addEventListener('change', () => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  app.state.rules.teamMode = dom.optTeamMode.checked;
+  app.state.seq += 1;
+  saveRulesToStorage();
+  broadcastState();
+});
+
+dom.optFirstWinner.addEventListener('change', () => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  app.state.rules.firstWinnerEnds = dom.optFirstWinner.checked;
+  app.state.seq += 1;
+  saveRulesToStorage();
+  broadcastState();
+});
+
+dom.optCharge.addEventListener('change', () => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  app.state.rules.chargeEnabled = dom.optCharge.checked;
+  app.state.seq += 1;
+  saveRulesToStorage();
+  broadcastState();
+});
+
+dom.optBlockade.addEventListener('change', () => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  app.state.rules.blockadeEnabled = dom.optBlockade.checked;
+  app.state.seq += 1;
+  saveRulesToStorage();
+  broadcastState();
+});
+
+dom.optSeatsLocked.addEventListener('change', () => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  app.state.rules.seatsLocked = dom.optSeatsLocked.checked;
+  app.state.seq += 1;
+  broadcastState();
+});
+
+dom.optTurnTimer.addEventListener('change', () => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  app.state.rules.turnTimerSec = Number(dom.optTurnTimer.value) || 0;
+  app.state.seq += 1;
+  saveRulesToStorage();
+  broadcastState();
+});
+
+// Preload CC0 audio assets cleanly on first user interaction.
+window.addEventListener('pointerdown', () => sound.unlock(), { once: true });
+window.addEventListener('keydown', () => sound.unlock(), { once: true });
+
+dom.localPresets.addEventListener('click', (event) => {
+  if (app.state.phase !== 'lobby') return;
+  const btn = event.target.closest('button[data-preset]');
+  if (!btn || app.mode !== 'local') return;
+  const preset = btn.dataset.preset;
+  if (preset === 'duel') {
+    app.state.seats = {
+      ruby: { color: 'ruby', type: 'human', ownerId: 'local-owner', label: '', botStyle: 'hunter' },
+      emerald: { color: 'emerald', type: 'empty', ownerId: null, label: '', botStyle: 'hunter' },
+      saffron: { color: 'saffron', type: 'bot', ownerId: null, label: 'Bot', botStyle: 'sprinter' },
+      sapphire: { color: 'sapphire', type: 'empty', ownerId: null, label: '', botStyle: 'guardian' },
+    };
+  } else if (preset === 'four-bots') {
+    app.state.seats = {
+      ruby: { color: 'ruby', type: 'human', ownerId: 'local-owner', label: '', botStyle: 'hunter' },
+      emerald: { color: 'emerald', type: 'bot', ownerId: null, label: 'Bot', botStyle: 'hunter' },
+      saffron: { color: 'saffron', type: 'bot', ownerId: null, label: 'Bot', botStyle: 'sprinter' },
+      sapphire: { color: 'sapphire', type: 'bot', ownerId: null, label: 'Bot', botStyle: 'guardian' },
+    };
+  } else if (preset === 'pass') {
+    app.state.seats = {
+      ruby: { color: 'ruby', type: 'human', ownerId: 'local-owner', label: '', botStyle: 'hunter' },
+      emerald: { color: 'emerald', type: 'human', ownerId: 'local-owner', label: '', botStyle: 'hunter' },
+      saffron: { color: 'saffron', type: 'human', ownerId: 'local-owner', label: '', botStyle: 'sprinter' },
+      sapphire: { color: 'sapphire', type: 'human', ownerId: 'local-owner', label: '', botStyle: 'guardian' },
+    };
+  }
+  app.state.seq += 1;
+  renderAll();
+});
+
+dom.btnPlayAgain.addEventListener('click', () => {
+  if (!isAuthority()) return;
+  clearTimers();
+  cancelAnimations();
+  dom.victoryDialog.close();
+  pruneDepartedSeats(app.state);
+  for (const color of COLORS) {
+    app.state.seats[color].ready = false;
+    app.state.seats[color].replacedOwnerId = null;
+  }
+  const started = startGame(app.state);
+  if (started.error) {
+    performReturnToLobby();
+    return;
+  }
+  app.state = started.state;
+  app.moveHistory = [started.state.lastEvent.message];
+  app.undoStack = [];
+  app.consecutiveTimeouts = {};
+  app.displayDice = 0;
+  app.lastVictorySeq = -1;
+  broadcastState();
+  renderAll();
+  scheduleAutomation();
+});
+
+dom.btnVictoryLobby.addEventListener('click', () => {
+  if (!isAuthority()) return;
+  performReturnToLobby();
+});
+
+dom.btnVictoryClose.addEventListener('click', () => {
+  dom.victoryDialog.close();
+});
+
+// Close dialogs when clicking backdrop
+for (const dlg of [dom.rulesDialog, dom.victoryDialog, dom.confirmLobbyDialog]) {
+  dlg.addEventListener('click', (event) => {
+    if (event.target === dlg && event.detail !== 0) {
+      dlg.close();
+    }
+  });
+}
+
+// Keyboard shortcuts (Space/R to roll, 1-4 to pick legal token)
+window.addEventListener('keydown', (event) => {
+  if (app.displayMode === DISPLAY_MODE.MINIMIZED) return;
+  if (dom.rulesDialog.open || dom.victoryDialog.open || dom.confirmLobbyDialog.open) return;
+  const tag = event.target ? event.target.tagName : '';
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
+  if ((event.key === 'r' || event.key === 'R') && app.state.phase === 'playing') {
+    if (isLocalUsersTurn() && app.state.turnPhase === 'roll') {
+      event.preventDefault();
+      handleRollRequest();
+    }
+  } else if ((event.key === 'f' || event.key === 'F') && app.state.phase === 'playing') {
+    if (
+      isLocalUsersTurn() &&
+      app.state.turnPhase === 'roll' &&
+      app.state.rules.chargeEnabled &&
+      (app.state.charge?.[app.state.currentColor] || 0) >= MAX_CHARGE
+    ) {
+      event.preventDefault();
+      handleChoiceRollRequest();
+    }
+  } else if (event.key === ' ' && tag !== 'BUTTON' && app.state.phase === 'playing') {
+    if (isLocalUsersTurn() && app.state.turnPhase === 'roll') {
+      event.preventDefault();
+      handleRollRequest();
+    }
+  } else if (['1', '2', '3', '4'].includes(event.key) && app.state.phase === 'playing') {
+    if (isLocalUsersTurn() && app.state.turnPhase === 'choose_die' && (event.key === '1' || event.key === '2')) {
+      event.preventDefault();
+      handleSelectDieRequest(Number(event.key) - 1);
+    } else if (isLocalUsersTurn() && app.state.turnPhase === 'move') {
+      const tokenIdx = Number(event.key) - 1;
+      const legal = getLegalMoves(app.state, app.state.currentColor, app.state.dice);
+      if (legal.some((m) => m.tokenIndex === tokenIdx)) {
+        event.preventDefault();
+        handleMoveRequest(tokenIdx);
+      }
+    }
+  }
+});
+
+// Initialize preferences and Free4Talk bridge
+const savedTheme = readStorage(STORAGE_THEME, 'light');
+app.theme = savedTheme === 'dark' ? 'dark' : 'light';
+document.documentElement.setAttribute('data-theme', app.theme);
+const savedVol = Number(readStorage(STORAGE_VOLUME, '85'));
+if (Number.isFinite(savedVol)) {
+  sound.setVolume(Math.max(0, Math.min(100, savedVol)) / 100);
+}
+sound.setUserMuted(readStorage(STORAGE_MUTED, 'false') === 'true');
+const savedRot = Number(readStorage(STORAGE_ROTATION, '0'));
+if (Number.isInteger(savedRot)) {
+  app.boardRotation = ((savedRot % 4) + 4) % 4;
+  board.setRotation(app.boardRotation);
+}
+const savedStats = readJsonStorage(STORAGE_STATS, null);
+if (savedStats && typeof savedStats === 'object') {
+  app.stats = {
+    games: Number(savedStats.games) || 0,
+    wins: Number(savedStats.wins) || 0,
+    captures: Number(savedStats.captures) || 0,
+  };
+}
+updateToolbarButtons();
+renderAll();
+bridge.start();
