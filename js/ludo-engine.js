@@ -301,6 +301,8 @@ function createFreshDirector() {
     tension: 0,
     sparksUsed: createEmptyZeroMap(),
     lastArc: null,
+    openingProfile: null, // 'fast_break' | 'wild_clash' | 'sleeper'
+    openingRollsLeft: 0,
   };
 }
 
@@ -351,6 +353,8 @@ function ensureExtendedState(state) {
   if (typeof state.director.tension !== 'number') state.director.tension = 0;
   if (!state.director.sparksUsed) state.director.sparksUsed = createEmptyZeroMap();
   if (state.director.lastArc === undefined) state.director.lastArc = null;
+  if (state.director.openingProfile === undefined) state.director.openingProfile = null;
+  if (typeof state.director.openingRollsLeft !== 'number') state.director.openingRollsLeft = 0;
   if (!state.telemetry) state.telemetry = createFreshTelemetry();
   if (!state.telemetry.bountiesClaimed) state.telemetry.bountiesClaimed = createEmptyZeroMap();
   if (!state.telemetry.mysteryHits) state.telemetry.mysteryHits = createEmptyZeroMap();
@@ -396,13 +400,33 @@ function spawnMysteryTiles(state, rng = null) {
   const rand = rng || Math.random;
   const excluded = getOccupiedTrackGlobals(state);
   const tiles = [];
-  for (let i = 0; i < 2; i += 1) {
+  const active = activeSeatColors(state);
+  const useOpeningSpot =
+    state.rollCount === 0 &&
+    state.rules?.diceMode === 'director' &&
+    state.director?.openingProfile &&
+    state.director.openingProfile !== 'sleeper' &&
+    active.length > 0;
+  if (useOpeningSpot) {
+    const pickColor = active[Math.floor(rand() * active.length)];
+    const startIdx = COLOR_META[pickColor].startIndex;
+    const nearCandidates = [];
+    for (let off = 2; off <= 7; off += 1) {
+      const g = (startIdx + off) % 52;
+      if (!SAFE_TRACK_INDICES.has(g) && !excluded.has(g)) nearCandidates.push(g);
+    }
+    if (nearCandidates.length > 0) {
+      const firstG = nearCandidates[Math.floor(rand() * nearCandidates.length)];
+      excluded.add(firstG);
+      tiles.push({ globalIdx: firstG, ttl: 14 + Math.floor(rand() * 9) });
+    }
+  }
+  while (tiles.length < 2) {
     let g = pickMysterySquare(excluded, rand);
     if (g === null) g = pickMysterySquare(new Set(tiles.map((t) => t.globalIdx)), rand);
-    if (g !== null) {
-      excluded.add(g);
-      tiles.push({ globalIdx: g, ttl: 14 + Math.floor(rand() * 9) });
-    }
+    if (g === null) break;
+    excluded.add(g);
+    tiles.push({ globalIdx: g, ttl: 14 + Math.floor(rand() * 9) });
   }
   return tiles;
 }
@@ -675,6 +699,23 @@ export function startGame(state, rng = null) {
   next.charge = createEmptyZeroMap();
   next.diceBags = createFreshDiceBags(rng);
   next.director = createFreshDirector();
+  if (next.rules?.diceMode === 'director') {
+    const rand = rng || Math.random;
+    const r = rand();
+    if (r < 0.42) {
+      next.director.openingProfile = 'fast_break';
+      next.director.tension = 48;
+      next.director.openingRollsLeft = active.length * 2;
+    } else if (r < 0.75) {
+      next.director.openingProfile = 'wild_clash';
+      next.director.tension = 52;
+      next.director.openingRollsLeft = active.length * 2;
+    } else {
+      next.director.openingProfile = 'sleeper';
+      next.director.tension = 20;
+      next.director.openingRollsLeft = active.length;
+    }
+  }
   next.telemetry = createFreshTelemetry();
   next.tempShields = createEmptyArrayMap();
   next.mysteryTiles = spawnMysteryTiles(next, rng);
@@ -1049,6 +1090,41 @@ function drawDieValue(next, color, rng = null) {
     dir.lastArc = 'escape_valve';
     dir.tension = Math.max(0, (dir.tension || 0) - 30);
     return consumeFaceFromBag(next, color, 6, rand);
+  }
+
+  // Secret per-match opening momentum so early turns feel unexpectedly alive (only in Party Director).
+  if ((dir.openingRollsLeft || 0) > 0 && dir.cooldownTurns <= 0) {
+    dir.openingRollsLeft -= 1;
+    if (dir.openingProfile === 'fast_break') {
+      if (preStakes.escapeNeeded && next.consecutiveSixes < 2) {
+        if (rand() < 0.38) {
+          dir.lastArc = 'opening_break';
+          return consumeFaceFromBag(next, color, 6, rand);
+        }
+        return drawFromSmoothBag(next, color, rand);
+      }
+      if (!preStakes.escapeNeeded) {
+        dir.lastArc = 'opening_break';
+        const weights = [0.85, 0.9, 1.0, 1.25, 1.35, next.consecutiveSixes < 2 ? 1.4 : 0.85];
+        return consumeFaceFromBag(next, color, pickWeightedFace(weights, rand), rand);
+      }
+      return drawFromSmoothBag(next, color, rand);
+    }
+    if (dir.openingProfile === 'wild_clash') {
+      if (preStakes.hunterTargets.length > 0) {
+        dir.lastArc = 'opening_clash';
+        const weights = [1, 1, 1, 1, 1, 1];
+        for (const t of preStakes.hunterTargets) weights[t.die - 1] += 0.85;
+        return consumeFaceFromBag(next, color, pickWeightedFace(weights, rand), rand);
+      }
+      if (preStakes.escapeNeeded && next.consecutiveSixes < 2 && rand() < 0.30) {
+        dir.lastArc = 'opening_clash';
+        return consumeFaceFromBag(next, color, 6, rand);
+      }
+      return drawFromSmoothBag(next, color, rand);
+    }
+    // 'sleeper' fake-out: plays completely calm early so players never predict the start.
+    return drawFromSmoothBag(next, color, rand);
   }
 
   if (dir.cooldownTurns > 0) {

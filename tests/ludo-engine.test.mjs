@@ -998,6 +998,31 @@ function testPartyChaosSystem() {
     }
     assert.equal(s.phase, 'finished', 'Party Chaos match must finish cleanly');
   }
+
+  // 7. Secret opening momentum profiles apply only in Party Director and seed an early Mystery tile.
+  {
+    let sBag = createLobbyState('p1');
+    sBag.rules.diceMode = 'bag';
+    sBag = startGame(sBag, () => 0.1).state;
+    assert.equal(sBag.director.openingProfile, null);
+    assert.equal(sBag.director.openingRollsLeft, 0);
+
+    let sDir = createLobbyState('p1');
+    sDir.rules.diceMode = 'director';
+    sDir.rules.mysteryTilesEnabled = true;
+    sDir = startGame(sDir, () => 0.1).state; // < 0.42 -> fast_break
+    assert.equal(sDir.director.openingProfile, 'fast_break');
+    assert.equal(sDir.director.openingRollsLeft, 4);
+    const tile0 = sDir.mysteryTiles[0].globalIdx;
+    const isNearStart = [COLOR_META.ruby.startIndex, COLOR_META.saffron.startIndex].some((st) => {
+      const dist = (tile0 - st + 52) % 52;
+      return dist >= 2 && dist <= 7;
+    });
+    assert.ok(isNearStart, 'Opening fast_break must place 1 Mystery tile within 2..7 squares of an active start');
+
+    const rolled1 = applyRoll(sDir, null, () => 0.2).state;
+    assert.equal(rolled1.director.openingRollsLeft, 3);
+  }
 }
 
 testBoardGeometry();

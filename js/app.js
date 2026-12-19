@@ -34,10 +34,10 @@ import {
   getTotalRollHistogram,
   computeMatchAwards,
   activeSeatColors,
-} from './ludo-engine.js?v=20261219i';
-import { createBoardRenderer } from './ui-board.js?v=20261219i';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261219i';
-import { createSoundEngine } from './sound.js?v=20261219i';
+} from './ludo-engine.js?v=20261219j';
+import { createBoardRenderer } from './ui-board.js?v=20261219j';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261219j';
+import { createSoundEngine } from './sound.js?v=20261219j';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -682,7 +682,7 @@ function findOwnerId() {
 
 function sanitizeStateForGuest(state) {
   if (!state || typeof state !== 'object') return state;
-  const { diceBags: _hiddenBags, ...publicState } = state;
+  const { diceBags: _hiddenBags, director: _hiddenDirector, ...publicState } = state;
   return publicState;
 }
 
