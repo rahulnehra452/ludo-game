@@ -27,10 +27,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220v';
-import { createBoardRenderer } from './ui-board.js?v=20261220v';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220v';
-import { createSoundEngine } from './sound.js?v=20261220v';
+} from './ludo-engine.js?v=20261220w';
+import { createBoardRenderer } from './ui-board.js?v=20261220w';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220w';
+import { createSoundEngine } from './sound.js?v=20261220w';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -1893,6 +1893,7 @@ function showIncomingReaction(color, reactionId) {
 
 /** Plays every leg of a completed move. Resolves false if a newer animation replaced it. */
 async function animateCompletedMove(move, ev) {
+  let captureSoundPlayed = false;
   const legs = getMoveLegs(move);
   for (const [i, leg] of legs.entries()) {
     const isLast = i === legs.length - 1;
@@ -1909,11 +1910,15 @@ async function animateCompletedMove(move, ev) {
         finishedToken: isLast && move.finishedToken,
         landedSafe: isLast && Boolean(ev?.landedSafe),
         suspense: move.isRevenge || ev?.type === 'match_finished' ? 'clutch' : 'normal',
+        onCapture: () => {
+          captureSoundPlayed = true;
+          sound.playCapture(ev?.captureStreak || 1, Boolean(ev?.isRevenge || move.isRevenge));
+        },
       }
     );
     if (!completed) return false;
   }
-  return true;
+  return { completed: true, captureSoundPlayed };
 }
 
 function showEventCallout(ev) {
@@ -2207,13 +2212,15 @@ async function executeMove(tokenIndex) {
   broadcastState();
 
   const moveToken = ++app.moveAnimToken;
-  const completed = await animateCompletedMove(res.state.lastMove, ev);
-  if (!completed || moveToken !== app.moveAnimToken) return;
+  const animRes = await animateCompletedMove(res.state.lastMove, ev);
+  if (!animRes || !animRes.completed || moveToken !== app.moveAnimToken) return;
 
   if (ev && ev.type !== 'enter') {
     showEventCallout(ev);
   }
-  playEventSound(ev);
+  if (!animRes.captureSoundPlayed || ev?.type !== 'capture') {
+    playEventSound(ev);
+  }
   announce(ev ? ev.message : '');
   renderAll();
   scheduleAutomation();

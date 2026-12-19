@@ -19,7 +19,7 @@ import {
   getRollStakes,
   isHomeUnlocked,
   isTokenShielded,
-} from './ludo-engine.js?v=20261220v';
+} from './ludo-engine.js?v=20261220w';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -1229,8 +1229,10 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
           return;
         }
         const t = Math.min(1, (now - startTime) / durationMs);
-        // Quick ease-in-out zoom along the exact reverse track cells
-        const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        // Smooth steady speed along every reverse track cell (no mid-path warp or high-frequency flicker)
+        const eased = t < 0.08
+          ? (t / 0.08) * 0.05
+          : 0.05 + ((t - 0.08) / 0.92) * 0.95;
         const scaled = eased * maxIdx;
         const idx = Math.min(maxIdx - 1, Math.floor(scaled));
         const frac = scaled - idx;
@@ -1238,9 +1240,9 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
         const [x1, y1] = waypoints[idx + 1];
         const x = x0 + (x1 - x0) * frac;
         const y = y0 + (y1 - y0) * frac;
-        const bob = Math.abs(Math.sin(scaled * Math.PI)) * 0.14;
-        const scale = 0.94;
-        node.setAttribute('transform', `translate(${x.toFixed(3)} ${(y - bob).toFixed(3)}) scale(${scale})`);
+        const lift = Math.sin(t * Math.PI) * 0.22;
+        const scale = 0.94 + Math.sin(t * Math.PI) * 0.04;
+        node.setAttribute('transform', `translate(${x.toFixed(3)} ${(y - lift).toFixed(3)}) scale(${scale.toFixed(3)})`);
         if (t < 1) {
           window.requestAnimationFrame(tick);
         } else {
@@ -1316,9 +1318,10 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
     // Handle capture dramatic sequence (hitstop + burst + shake + victim flies back to yard)
     const [endX, endY] = path[path.length - 1];
     if (opts.captured && opts.captured.length > 0) {
+      opts.onCapture?.();
       spawnBurst(endX, endY, 'capture', pal.fill);
       triggerShake();
-      await new Promise((r) => window.setTimeout(r, 70));
+      await new Promise((r) => window.setTimeout(r, 95));
       if (myToken !== animToken) return false;
 
       const capturedFrom = Array.isArray(opts.capturedFrom) ? opts.capturedFrom : [];
@@ -1328,6 +1331,7 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
       const returnJobs = opts.captured.map((hit) => {
         const vNode = tokenNodes.get(`${hit.color}-${hit.tokenIndex}`);
         if (!vNode) return Promise.resolve();
+        vNode.style.display = '';
         tokensLayer.appendChild(vNode);
         const rec = capturedFrom.find(
           (item) => item && item.color === hit.color && item.tokenIndex === hit.tokenIndex
@@ -1343,13 +1347,13 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
           for (let p = victimStartPos; p >= 0; p -= 1) {
             waypoints.push(rot(...getTokenGridCoords(hit.color, hit.tokenIndex, p)));
           }
-          const trackDur = Math.max(380, Math.min(1100, Math.round(victimStartPos * 28)));
+          const trackDur = Math.max(450, Math.min(1350, Math.round(victimStartPos * 32)));
           const [sx, sy] = waypoints[waypoints.length - 1];
           const run = waypoints.length >= 2
             ? animateReturnPath(vNode, waypoints, trackDur, myToken)
             : Promise.resolve();
           return run
-            .then(() => (myToken === animToken ? animateArc(vNode, sx, sy, hx, hy + 0.16, 0.55, 0.84, 240, myToken) : null))
+            .then(() => (myToken === animToken ? animateArc(vNode, sx, sy, hx, hy + 0.16, 0.5, 0.84, 240, myToken) : null))
             .then(() => (myToken === animToken ? squashBounce(vNode, hx, hy + 0.16, 0.84, myToken) : null));
         }
         return animateArc(vNode, endX, endY, hx, hy + 0.16, 1.15, 0.84, 260, myToken).then(() =>
