@@ -1,5 +1,5 @@
 /**
- * Ludo Game application controller.
+ * Ludo Pro application controller.
  * Coordinates pure Ludo engine, SVG board renderer, Web Audio feedback,
  * and Free4Talk OWNER-authoritative TCP synchronization.
  */
@@ -27,10 +27,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220b';
-import { createBoardRenderer } from './ui-board.js?v=20261220b';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220b';
-import { createSoundEngine } from './sound.js?v=20261220b';
+} from './ludo-engine.js?v=20261220g';
+import { createBoardRenderer } from './ui-board.js?v=20261220g';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220g';
+import { createSoundEngine } from './sound.js?v=20261220g';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -2338,7 +2338,7 @@ function renderLobbyPanel() {
           ? 'Everyone is seated. Start when you are ready.'
           : botsOn
             ? 'Waiting for players. You can also give a seat to a bot.'
-            : 'Waiting for someone in the room to open Ludo Game.';
+            : 'Waiting for someone in the room to open Ludo Pro.';
   } else {
     dom.lobbyNote.hidden = false;
     const mine = COLORS.find((c) => app.state.seats[c].type === 'human' && app.state.seats[c].ownerId === app.me.id);
@@ -2958,7 +2958,7 @@ function renderRoomRoster() {
   if (dom.roomRosterCount) {
     dom.roomRosterCount.textContent = String(app.participants.length);
   }
-  dom.roomRosterNote.textContent = 'Everyone here has Ludo Game open.';
+  dom.roomRosterNote.textContent = 'Everyone here has Ludo Pro open.';
 
   const existing = new Map();
   for (const li of [...dom.roomRosterList.children]) {
@@ -3109,13 +3109,13 @@ function renderMinimized() {
     dom.minSub.textContent = 'The match is paused';
   } else if (mine) {
     dom.minTitle.textContent = sec === null ? 'Your turn' : `Your turn: ${sec}s`;
-    dom.minSub.textContent = 'Open Ludo Game to play';
+    dom.minSub.textContent = 'Open Ludo Pro to play';
   } else {
     dom.minTitle.textContent = isPlaying
       ? `${meta.name}'s turn`
       : app.state.phase === 'finished'
         ? formatWinnerHeading(app.state)
-        : 'Ludo Game';
+        : 'Ludo Pro';
     dom.minSub.textContent = app.state.phase === 'lobby' ? 'In the lobby' : 'Sound is off while minimized';
   }
   dom.minDie.innerHTML = renderDieSvg(app.state.dice || 0);
@@ -3135,11 +3135,11 @@ const CONNECT_COPY = {
   connecting: ['Connecting to the room', 'This usually takes a couple of seconds.'],
   noanswer: [
     'The room is not answering',
-    'Still trying to connect. If this stays here, close Ludo Game in the room and open it again.',
+    'Still trying to connect. If this stays here, close Ludo Pro in the room and open it again.',
   ],
   outside: [
     'Play inside a Free4Talk room',
-    'Ludo Game is online only. Join or create a room on Free4Talk, then open Ludo Game there to play with the people in it.',
+    'Ludo Pro is online only. Join or create a room on Free4Talk, then open Ludo Pro there to play with the people in it.',
   ],
 };
 
@@ -3172,8 +3172,8 @@ function renderAll() {
   const hostAway = app.mode === 'f4t' && app.ownerMissing;
   dom.hostAwayPanel.hidden = !hostAway;
   dom.hostAwayNote.textContent = isActive
-    ? 'The match is paused. It carries on from here when they reopen Ludo Game.'
-    : 'You can start once they reopen Ludo Game.';
+    ? 'The match is paused. It carries on from here when they reopen Ludo Pro.'
+    : 'You can start once they reopen Ludo Pro.';
   dom.lobbyPanel.hidden = isConnecting || !isLobby || hostAway;
   dom.turnPanel.hidden = isConnecting || !isActive || hostAway;
   dom.playersPanel.hidden = isConnecting || !isActive;

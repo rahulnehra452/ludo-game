@@ -565,7 +565,7 @@ input:disabled {
 .table-rail {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   min-width: 0;
   height: 100%;
   min-height: 0;
@@ -667,8 +667,8 @@ input:disabled {
   border-width: 2px;
   border-color: var(--turn-border, var(--border-subtle));
   align-items: center;
-  gap: 12px;
-  padding: 16px 14px;
+  gap: 8px;
+  padding: 12px 14px;
 }
 
 .turn-card--ruby { --turn-border: var(--ruby-solid); }
@@ -705,10 +705,10 @@ input:disabled {
 
 .roll-btn {
   position: relative;
-  width: 112px;
-  height: 112px;
-  min-height: 112px;
-  padding: 10px;
+  width: 98px;
+  height: 98px;
+  min-height: 98px;
+  padding: 8px;
   border-radius: 22px;
   border: 3px solid var(--roll-border, var(--accent-solid));
   background: var(--roll-bg, var(--accent-solid));
@@ -746,9 +746,9 @@ input:disabled {
 .roll-btn--sapphire { --roll-bg: var(--sapphire-solid); --roll-border: var(--sapphire-deep); --roll-ink: var(--sapphire-on-solid); }
 
 .die-face {
-  width: 82px;
-  height: 82px;
-  border-radius: 16px;
+  width: 74px;
+  height: 74px;
+  border-radius: 14px;
   background: #ffffff;
   border: 2.5px solid #252c36;
   display: inline-flex;
@@ -759,8 +759,8 @@ input:disabled {
 }
 
 .die-face svg {
-  width: 68px;
-  height: 68px;
+  width: 60px;
+  height: 60px;
   display: block;
 }
 

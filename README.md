@@ -1,4 +1,4 @@
-# Ludo Game (Free4Talk External App)
+# Ludo Pro (Free4Talk External App)
 
 A colorful, lacquered-tabletop Ludo game built specifically for the Free4Talk External App Store (`https://github.com/daoquangphuong/app-store`).
 
@@ -20,7 +20,8 @@ A colorful, lacquered-tabletop Ludo game built specifically for the Free4Talk Ex
 
 | Field | Value |
 |---|---|
-| App Name | `Ludo Game` (9 / 20 chars) |
+| App Name | `Ludo Pro` (8 / 20 chars) |
+| Author | `kidnapper` (User ID: `O0Q3LBK07464`) |
 | App Description | `Roll the dice, race your 4 pieces around the board, and knock rivals back to start. First to get all pieces home wins! (2-4 players)` (132 / 150 chars) |
 | Required files | `index.html`, `icon.png` (48 x 48 RGBA PNG) |
 

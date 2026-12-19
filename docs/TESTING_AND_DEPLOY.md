@@ -76,6 +76,6 @@ One test per fixed bug. `app-regressions` boots the real `js/app.js` through `te
 
 ## 4. Free4Talk Deployment Constraints
 
-- App Name: `Ludo Game` (9/20 chars); App Description (in `README.md`): 132/150 chars.
+- App Name: `Ludo Pro` (8/20 chars); App Description (in `README.md`): 132/150 chars.
 - Must remain static (GitHub Pages compatible), zero external network/font/analytics calls, zero login/monetization, and mute all audio on `DISPLAY_MODE: "MINIMIZED"`.
 - Live room testing URL flag: append `?app-store-dev=true` to a Free4Talk room URL and load the GitHub Pages URL via **Add New App**.
