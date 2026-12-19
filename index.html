@@ -129,15 +129,17 @@
       <main class="app-main" id="app-main">
         <section class="board-arena" aria-labelledby="board-heading">
           <h2 id="board-heading" class="sr-only">Game board</h2>
-          <div class="board-frame">
-            <div class="board-inner" id="board-mount"></div>
+          <div class="board-fit">
+            <div class="board-frame">
+              <div class="board-inner" id="board-mount"></div>
+            </div>
           </div>
           <p class="board-caption" id="board-caption" aria-live="polite">
             Set seats to begin a match.
           </p>
         </section>
 
-        <aside class="table-rail" aria-label="Turn controls and players">
+        <aside class="table-rail" id="table-rail" aria-label="Turn controls and players">
           <!-- Loading state while checking Free4Talk handshake -->
           <section class="rail-card" id="loading-panel">
             <h2 class="panel-heading">Preparing table</h2>

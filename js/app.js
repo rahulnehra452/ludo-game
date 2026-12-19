@@ -136,6 +136,7 @@ const dom = {
   minDie: document.getElementById('min-die'),
   boardMount: document.getElementById('board-mount'),
   boardCaption: document.getElementById('board-caption'),
+  tableRail: document.getElementById('table-rail'),
   loadingPanel: document.getElementById('loading-panel'),
   turnPanel: document.getElementById('turn-panel'),
   turnEmblem: document.getElementById('turn-emblem'),
@@ -2604,6 +2605,7 @@ function performReturnToLobby() {
   app.lastVictorySeq = -1;
   broadcastState();
   renderAll();
+  if (dom.tableRail) dom.tableRail.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 dom.btnLobby.addEventListener('click', () => {
@@ -2649,6 +2651,7 @@ dom.btnStart.addEventListener('click', () => {
   announce(started.state.lastEvent.message);
   broadcastState();
   renderAll();
+  if (dom.tableRail) dom.tableRail.scrollTo({ top: 0, behavior: 'smooth' });
   window.scrollTo({ top: 0, behavior: 'smooth' });
   scheduleAutomation();
 });
