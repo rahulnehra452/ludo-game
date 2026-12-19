@@ -17,6 +17,7 @@ import {
   getFormatTokenCount,
   getBlockadedSquares,
   getRollStakes,
+  isHomeUnlocked,
 } from './ludo-engine.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -133,7 +134,7 @@ function isReducedMotion() {
   );
 }
 
-export function createBoardRenderer(container, onTokenSelect) {
+export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
   container.innerHTML = '';
 
   const stage = document.createElement('div');
@@ -253,7 +254,7 @@ export function createBoardRenderer(container, onTokenSelect) {
       el('circle', {
         cx: cx + 0.5,
         cy: cy + 0.5,
-        r: 0.52,
+        r: 0.58,
         fill: pal.fill,
         stroke: '#3D444C',
         'stroke-width': 0.036,
@@ -272,16 +273,6 @@ export function createBoardRenderer(container, onTokenSelect) {
     }, staticRotLayer);
   }
 
-  el('rect', {
-    x: 0.015,
-    y: 0.015,
-    width: 14.97,
-    height: 14.97,
-    fill: 'none',
-    stroke: '#8D98A4',
-    'stroke-width': 0.035,
-  }, staticRotLayer);
-
   const overlay = document.createElement('div');
   overlay.className = 'board-overlay';
 
@@ -297,11 +288,15 @@ export function createBoardRenderer(container, onTokenSelect) {
   reactionLayer.className = 'board-reaction-layer';
   reactionLayer.setAttribute('aria-hidden', 'true');
 
+  const cornerLayer = document.createElement('div');
+  cornerLayer.className = 'board-corner-layer';
+
   stage.appendChild(svg);
   stage.appendChild(overlay);
   stage.appendChild(confettiLayer);
   stage.appendChild(calloutLayer);
   stage.appendChild(reactionLayer);
+  stage.appendChild(cornerLayer);
   container.appendChild(stage);
 
   const tokenNodes = new Map();
@@ -492,6 +487,14 @@ export function createBoardRenderer(container, onTokenSelect) {
     }, 300);
   };
 
+  const clearCallout = () => {
+    if (calloutTimer !== null) {
+      window.clearTimeout(calloutTimer);
+      calloutTimer = null;
+    }
+    calloutLayer.innerHTML = '';
+  };
+
   const showCallout = (text, tone = 'neutral') => {
     if (!text) return;
     if (calloutTimer !== null) {
@@ -557,6 +560,7 @@ export function createBoardRenderer(container, onTokenSelect) {
 
   const computeCellStacks = (state) => {
     const groups = new Map();
+    const sameColorStacks = new Map();
     const limit = getFormatTokenCount(state);
     for (const color of COLORS) {
       if (state.seats[color].type === 'empty') continue;
@@ -566,7 +570,15 @@ export function createBoardRenderer(container, onTokenSelect) {
         const gIdx = getGlobalTrackIndex(color, pos);
         const key = gIdx !== null ? `T:${gIdx}` : `H:${color}:${pos}`;
         if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push({ color, tokenIndex: i, pos });
+        groups.get(key).push({ color, tokenIndex: i, pos, gIdx });
+
+        const colorKey = `${key}:${color}`;
+        const prev = sameColorStacks.get(colorKey);
+        if (prev) {
+          prev.count += 1;
+        } else {
+          sameColorStacks.set(colorKey, { color, pos, gIdx, count: 1 });
+        }
       }
     }
 
@@ -578,24 +590,27 @@ export function createBoardRenderer(container, onTokenSelect) {
         let dy = 0;
         let scale = 0.96;
         if (n === 2) {
-          dx = idx === 0 ? -0.18 : 0.18;
-          dy = idx === 0 ? -0.02 : 0.05;
+          dx = idx === 0 ? -0.21 : 0.21;
+          dy = idx === 0 ? -0.04 : 0.06;
           scale = 0.78;
         } else if (n === 3) {
-          const offsets = [[-0.2, 0.14], [0.2, 0.14], [0, -0.1]];
+          const offsets = [[-0.22, 0.16], [0.22, 0.16], [0, -0.14]];
           [dx, dy] = offsets[idx];
           scale = 0.7;
         } else if (n >= 4) {
           const angle = (Math.PI * 2 * idx) / n - Math.PI / 4;
-          const radius = n === 4 ? 0.22 : Math.min(0.28, 0.18 + n * 0.015);
+          const radius = n === 4 ? 0.25 : Math.min(0.31, 0.2 + n * 0.015);
           dx = Math.cos(angle) * radius;
           dy = Math.sin(angle) * radius;
           scale = n === 4 ? 0.64 : Math.max(0.46, 0.64 - (n - 4) * 0.035);
         }
-        layout.set(`${item.color}-${item.tokenIndex}`, { dx, dy, scale });
+        layout.set(`${item.color}-${item.tokenIndex}`, { dx, dy, scale, cellCount: n });
       });
     }
-    return layout;
+    return {
+      layout,
+      colorStacks: [...sameColorStacks.values()].filter((s) => s.count >= 2),
+    };
   };
 
   const renderLastMove = (state) => {
@@ -679,14 +694,38 @@ export function createBoardRenderer(container, onTokenSelect) {
 
     const color = state.currentColor;
     const pal = PIECE_PALETTE[color];
+    const showIndexBadges = legalMoves.length > 1;
+
+    // Group legal moves sharing the exact same cell so stacked hit buttons fan out cleanly.
+    const legalByCell = new Map();
+    for (const move of legalMoves) {
+      const pos = state.tokens[color][move.tokenIndex];
+      const cellKey = pos < 0 ? `Y:${move.tokenIndex}` : `P:${pos}`;
+      if (!legalByCell.has(cellKey)) legalByCell.set(cellKey, []);
+      legalByCell.get(cellKey).push(move);
+    }
 
     for (const move of legalMoves) {
       const key = `${color}-${move.tokenIndex}`;
       const pos = state.tokens[color][move.tokenIndex];
       const [bx, by] = rot(...getTokenGridCoords(color, move.tokenIndex, pos));
-      const off = currentScaleOffsets.get(key) || { dx: 0, dy: 0, scale: 0.96 };
+      const defaultOff = pos < 0
+        ? { dx: 0, dy: 0.16, scale: 0.84, cellCount: 1 }
+        : { dx: 0, dy: 0, scale: 0.96, cellCount: 1 };
+      const off = currentScaleOffsets.get(key) || defaultOff;
       const x = bx + off.dx;
       const y = by + off.dy;
+
+      const cellKey = pos < 0 ? `Y:${move.tokenIndex}` : `P:${pos}`;
+      const sharedLegal = legalByCell.get(cellKey) || [move];
+      let hitX = x;
+      let hitY = y - 0.18;
+      if (sharedLegal.length >= 2) {
+        const idxInCell = sharedLegal.indexOf(move);
+        const angle = (Math.PI * 2 * idxInCell) / sharedLegal.length - Math.PI / 4;
+        hitX = bx + Math.cos(angle) * 0.36;
+        hitY = by + Math.sin(angle) * 0.36 - 0.14;
+      }
 
       el('circle', {
         cx: x,
@@ -704,9 +743,9 @@ export function createBoardRenderer(container, onTokenSelect) {
 
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `token-hit-btn token-hit-btn--${color}`;
-      btn.style.left = `${(x / 15) * 100}%`;
-      btn.style.top = `${((y - 0.18) / 15) * 100}%`;
+      btn.className = `token-hit-btn token-hit-btn--${color}${sharedLegal.length >= 2 ? ' is-stacked' : ''}`;
+      btn.style.left = `${(hitX / 15) * 100}%`;
+      btn.style.top = `${(hitY / 15) * 100}%`;
       const actionDesc = move.entersPlay
         ? 'enter the track'
         : move.finishes
@@ -717,6 +756,13 @@ export function createBoardRenderer(container, onTokenSelect) {
       btn.setAttribute('aria-label', `${COLOR_META[color].name} token ${move.tokenIndex + 1}: ${actionDesc}`);
       btn.dataset.tokenIndex = String(move.tokenIndex);
       btn.style.setProperty('--hit-accent', pal.deep);
+      if (showIndexBadges) {
+        const badge = document.createElement('span');
+        badge.className = 'token-hit-num';
+        badge.setAttribute('aria-hidden', 'true');
+        badge.textContent = String(move.tokenIndex + 1);
+        btn.appendChild(badge);
+      }
       btn.addEventListener('mouseenter', () => { if (!animating) showMovePreview(color, move); });
       btn.addEventListener('focus', () => { if (!animating) showMovePreview(color, move); });
       btn.addEventListener('mouseleave', clearMovePreview);
@@ -729,9 +775,103 @@ export function createBoardRenderer(container, onTokenSelect) {
     }
   };
 
-  const renderStakesAndShields = (state) => {
+  const renderCornerHud = (state, canRoll) => {
+    cornerLayer.innerHTML = '';
+    if (!state || state.phase === 'lobby') return;
+
+    const yardCenters = {
+      ruby: [3, 3],
+      emerald: [12, 3],
+      saffron: [12, 12],
+      sapphire: [3, 12],
+    };
+    const isRush = state.rules?.matchFormat === 'rush';
+    const captureGate = Boolean(state.rules?.captureToHome);
+
+    for (const color of COLORS) {
+      const seat = state.seats[color];
+      if (!seat || seat.type === 'empty') continue;
+      const [rcx, rcy] = rot(...yardCenters[color]);
+      const isLeft = rcx < 7.5;
+      const isTop = rcy < 7.5;
+      const isCurrent = state.phase === 'playing' && state.currentColor === color;
+
+      const pill = document.createElement('div');
+      pill.className = `board-corner-pill board-corner-pill--${color}${isCurrent ? ' is-active' : ''}`;
+      pill.style.left = `${((isLeft ? 3.0 : 12.0) / 15) * 100}%`;
+      pill.style.top = `${((isTop ? 0.48 : 14.52) / 15) * 100}%`;
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'corner-pill-name';
+      nameEl.textContent = callbacks.getSeatLabel ? callbacks.getSeatLabel(color) : COLOR_META[color].name;
+      pill.appendChild(nameEl);
+
+      if (isRush) {
+        const scoreEl = document.createElement('span');
+        scoreEl.className = 'corner-pill-meta';
+        scoreEl.textContent = `${state.telemetry?.score?.[color] || 0}p`;
+        pill.appendChild(scoreEl);
+      } else if (captureGate && !isHomeUnlocked(state, color)) {
+        const lockEl = document.createElement('span');
+        lockEl.className = 'corner-pill-meta';
+        lockEl.textContent = 'Lock';
+        pill.appendChild(lockEl);
+      }
+
+      if (isCurrent) {
+        const turnEl = document.createElement('span');
+        turnEl.className = 'corner-pill-turn';
+        turnEl.textContent = 'Turn';
+        pill.appendChild(turnEl);
+      }
+
+      cornerLayer.appendChild(pill);
+    }
+
+    if (canRoll && state.phase === 'playing' && state.turnPhase === 'roll' && !animating && callbacks.onRollClick) {
+      const rollBtn = document.createElement('button');
+      rollBtn.type = 'button';
+      rollBtn.className = `board-roll-btn board-roll-btn--${state.currentColor}`;
+      rollBtn.textContent = 'Roll';
+      rollBtn.setAttribute('aria-label', `${COLOR_META[state.currentColor].name}: tap to roll die`);
+      rollBtn.addEventListener('click', () => {
+        if (!animating) callbacks.onRollClick();
+      });
+      cornerLayer.appendChild(rollBtn);
+    }
+  };
+
+  const renderStakesAndShields = (state, colorStacks = []) => {
     stakesLayer.innerHTML = '';
     if (!state || state.phase === 'lobby') return;
+
+    // 0. Same-color stack count badges on crowded track/home cells.
+    if (!animating) {
+      for (const st of colorStacks) {
+        const [bx, by] = rot(...getTokenGridCoords(st.color, 0, st.pos));
+        const pal = PIECE_PALETTE[st.color];
+        el('rect', {
+          x: bx + 0.14,
+          y: by + 0.14,
+          width: 0.34,
+          height: 0.28,
+          rx: 0.08,
+          fill: pal.fill,
+          stroke: '#FFFFFF',
+          'stroke-width': 0.03,
+        }, stakesLayer);
+        const cntTxt = el('text', {
+          x: bx + 0.31,
+          y: by + 0.34,
+          'text-anchor': 'middle',
+          'font-size': 0.2,
+          'font-weight': 800,
+          fill: st.color === 'saffron' ? '#261E00' : '#FFFFFF',
+          'font-family': 'Avenir Next, Segoe UI, sans-serif',
+        }, stakesLayer);
+        cntTxt.textContent = `x${st.count}`;
+      }
+    }
 
     // 1. Pair Shield rings when blockade rule is active.
     if (state.rules?.blockadeEnabled) {
@@ -840,8 +980,9 @@ export function createBoardRenderer(container, onTokenSelect) {
     }
   };
 
-  const render = (state, legalMoves = [], canInteract = false) => {
-    currentScaleOffsets = computeCellStacks(state);
+  const render = (state, legalMoves = [], canInteract = false, renderOpts = {}) => {
+    const { layout, colorStacks } = computeCellStacks(state);
+    currentScaleOffsets = layout;
     const limit = getFormatTokenCount(state);
 
     const entries = [];
@@ -852,7 +993,10 @@ export function createBoardRenderer(container, onTokenSelect) {
         const activeInFormat = i < limit;
         const pos = state.tokens[color][i];
         const [bx, by] = rot(...getTokenGridCoords(color, i, pos));
-        const off = currentScaleOffsets.get(key) || { dx: 0, dy: 0, scale: pos === FINISH_POS ? 0.64 : 0.96 };
+        const defaultOff = pos < 0
+          ? { dx: 0, dy: 0.16, scale: 0.84 }
+          : { dx: 0, dy: 0, scale: pos === FINISH_POS ? 0.64 : 0.96 };
+        const off = currentScaleOffsets.get(key) || defaultOff;
         entries.push({ key, seatActive, activeInFormat, x: bx + off.dx, y: by + off.dy, scale: off.scale });
       }
     }
@@ -874,8 +1018,9 @@ export function createBoardRenderer(container, onTokenSelect) {
     }
 
     renderLastMove(state);
-    renderStakesAndShields(state);
+    renderStakesAndShields(state, colorStacks);
     renderLegalTargets(state, legalMoves, canInteract);
+    renderCornerHud(state, Boolean(renderOpts.canRoll));
   };
 
   const animateArc = (node, startX, startY, endX, endY, peakLift, endScale, durationMs, token) =>
@@ -949,6 +1094,7 @@ export function createBoardRenderer(container, onTokenSelect) {
     fxFrontLayer.innerHTML = '';
     calloutLayer.innerHTML = '';
     confettiLayer.innerHTML = '';
+    cornerLayer.innerHTML = '';
   };
 
   const animateMove = async (color, tokenIndex, fromPos, toPos, onStepSound, opts = {}) => {
@@ -973,6 +1119,7 @@ export function createBoardRenderer(container, onTokenSelect) {
 
     const pal = PIECE_PALETTE[color];
     let [curX, curY] = rot(...getTokenGridCoords(color, tokenIndex, fromPos));
+    if (fromPos < 0) curY += 0.16;
     const isEntering = fromPos < 0 && toPos === 0;
     const isHighPayoff = Boolean(
       (opts.captured && opts.captured.length > 0) ||
@@ -1023,8 +1170,8 @@ export function createBoardRenderer(container, onTokenSelect) {
         if (!vNode) return Promise.resolve();
         tokensLayer.appendChild(vNode);
         const [hx, hy] = rot(...getTokenGridCoords(hit.color, hit.tokenIndex, -1));
-        return animateArc(vNode, endX, endY, hx, hy, 1.15, 0.96, 360, myToken).then(() =>
-          squashBounce(vNode, hx, hy, 0.96, myToken)
+        return animateArc(vNode, endX, endY, hx, hy + 0.16, 1.15, 0.84, 360, myToken).then(() =>
+          squashBounce(vNode, hx, hy + 0.16, 0.84, myToken)
         );
       });
       await Promise.all(returnJobs);
@@ -1048,6 +1195,7 @@ export function createBoardRenderer(container, onTokenSelect) {
     setRotation,
     getRotation: () => rotation,
     showCallout,
+    clearCallout,
     showReaction,
     fireVictoryConfetti,
     isAnimating: () => animating,

@@ -13,11 +13,15 @@ import {
   BOT_STYLES,
   BOT_STYLE_LABELS,
   DICE_MODE_LABELS,
+  TEAM_PARTNER,
   MAX_CHARGE,
+  RUSH_DURATION_SEC,
   createLobbyState,
   createFreshTokens,
   startGame,
   resetToLobby,
+  finishRushMatch,
+  isHomeUnlocked,
   getLegalMoves,
   getFormatTokenCount,
   getFinishedTokenCount,
@@ -129,6 +133,7 @@ const dom = {
   btnSettings: document.getElementById('btn-settings'),
   settingsIcon: document.getElementById('settings-icon'),
   btnResync: document.getElementById('btn-resync'),
+  resyncIcon: document.getElementById('resync-icon'),
   btnLobby: document.getElementById('btn-lobby'),
   lobbyIcon: document.getElementById('lobby-icon'),
   noticeBanner: document.getElementById('notice-banner'),
@@ -143,10 +148,13 @@ const dom = {
   boardCaption: document.getElementById('board-caption'),
   tableRail: document.getElementById('table-rail'),
   loadingPanel: document.getElementById('loading-panel'),
+  btnPlayLocalNow: document.getElementById('btn-play-local-now'),
   turnPanel: document.getElementById('turn-panel'),
   turnEmblem: document.getElementById('turn-emblem'),
   turnPlayer: document.getElementById('turn-player'),
   turnMeta: document.getElementById('turn-meta'),
+  rushClock: document.getElementById('rush-clock'),
+  rushClockVal: document.getElementById('rush-clock-val'),
   stakesBanner: document.getElementById('stakes-banner'),
   diceZone: document.getElementById('dice-zone'),
   btnRoll: document.getElementById('btn-roll'),
@@ -170,14 +178,18 @@ const dom = {
   btnUndo: document.getElementById('btn-undo'),
   reactionsRow: document.getElementById('reactions-row'),
   lobbyPanel: document.getElementById('lobby-panel'),
+  btnSeatRoom: document.getElementById('btn-seat-room'),
   lobbyNote: document.getElementById('lobby-note'),
   playerCountGroup: document.getElementById('player-count-group'),
   playerCountRow: document.getElementById('player-count-row'),
   localPresets: document.getElementById('local-presets'),
+  formatPresetRow: document.getElementById('format-preset-row'),
   lobbySeats: document.getElementById('lobby-seats'),
+  rulesAccordion: document.getElementById('rules-accordion'),
+  rulesSummaryPill: document.getElementById('rules-summary-pill'),
   rulesFieldset: document.getElementById('rules-fieldset'),
   optDiceMode: document.getElementById('opt-dice-mode'),
-  optMatchFormat: document.getElementById('opt-match-format'),
+  optCaptureToHome: document.getElementById('opt-capture-to-home'),
   optTripleSix: document.getElementById('opt-triple-six'),
   optAutoMove: document.getElementById('opt-auto-move'),
   optCaptureBonus: document.getElementById('opt-capture-bonus'),
@@ -195,9 +207,11 @@ const dom = {
   playersPanel: document.getElementById('players-panel'),
   playerList: document.getElementById('player-list'),
   roomRosterPanel: document.getElementById('room-roster-panel'),
+  roomRosterCount: document.getElementById('room-roster-count'),
   roomRosterNote: document.getElementById('room-roster-note'),
   roomRosterList: document.getElementById('room-roster-list'),
   logPanel: document.getElementById('log-panel'),
+  moveLogCount: document.getElementById('move-log-count'),
   moveLog: document.getElementById('move-log'),
   victoryDialog: document.getElementById('victory-dialog'),
   victoryTitle: document.getElementById('victory-title'),
@@ -244,6 +258,8 @@ const app = {
   turnDeadline: 0,
   turnDurationMs: 0,
   lastTickSec: -1,
+  rushTimerInterval: null,
+  rushEndsAt: 0,
   rollingAnim: false,
   diceRollToken: 0,
   moveAnimToken: 0,
@@ -253,6 +269,7 @@ const app = {
   theme: 'light',
   boardRotation: 0,
   localMatchType: 'bots',
+  autoDefaultBotColor: 'saffron',
   undoStack: [],
   consecutiveTimeouts: {},
   stats: { games: 0, wins: 0, captures: 0 },
@@ -268,6 +285,7 @@ const app = {
   lastQueuedSyncPhase: '',
   lastProcessedRollKey: '',
   rollRecoveryTimer: null,
+  deferredOwnerAction: null,
   lastReactionSentAt: 0,
   reactionCooldownByPeer: new Map(),
 };
@@ -310,7 +328,8 @@ function loadSavedRules() {
   return {
     ...DEFAULT_RULES,
     diceMode: ['bag', 'fair', 'director'].includes(saved.diceMode) ? saved.diceMode : DEFAULT_RULES.diceMode,
-    matchFormat: ['classic', 'open', 'sprint'].includes(saved.matchFormat) ? saved.matchFormat : DEFAULT_RULES.matchFormat,
+    matchFormat: ['classic', 'open', 'sprint', 'rush'].includes(saved.matchFormat) ? saved.matchFormat : DEFAULT_RULES.matchFormat,
+    captureToHome: Boolean(saved.captureToHome),
     tripleSixForfeit: typeof saved.tripleSixForfeit === 'boolean' ? saved.tripleSixForfeit : DEFAULT_RULES.tripleSixForfeit,
     autoMoveSingle: typeof saved.autoMoveSingle === 'boolean' ? saved.autoMoveSingle : DEFAULT_RULES.autoMoveSingle,
     captureBonus: typeof saved.captureBonus === 'boolean' ? saved.captureBonus : DEFAULT_RULES.captureBonus,
@@ -410,6 +429,7 @@ function updateToolbarButtons() {
   dom.lobbyIcon.innerHTML = renderIconSvg('lobby');
   if (dom.rotateIcon) dom.rotateIcon.innerHTML = renderIconSvg('rotate');
   if (dom.settingsIcon) dom.settingsIcon.innerHTML = renderIconSvg('settings');
+  if (dom.resyncIcon) dom.resyncIcon.innerHTML = renderIconSvg('rotate');
   const volPct = Math.round(sound.getVolume() * 100);
   if (dom.soundVolume) dom.soundVolume.value = String(volPct);
   if (dom.setTheme) dom.setTheme.value = app.theme;
@@ -427,9 +447,16 @@ function renderSettingsDialog() {
     const r = app.state.rules;
     const parts = [
       DICE_MODE_LABELS[r.diceMode] || 'Smooth Bag',
-      r.matchFormat === 'sprint' ? 'Sprint (2 tokens)' : r.matchFormat === 'open' ? 'Open Start' : 'Classic (4 tokens)',
+      r.matchFormat === 'sprint'
+        ? 'Sprint (2 tokens)'
+        : r.matchFormat === 'open'
+          ? 'Fast Start (1 out)'
+          : r.matchFormat === 'rush'
+            ? '5m Rush (Score)'
+            : 'Classic (4 tokens)',
       r.turnTimerSec > 0 ? `${r.turnTimerSec}s timer` : 'Timer off',
     ];
+    if (r.captureToHome) parts.push('Kill-to-home');
     if (r.teamMode) parts.push('Team 2v2');
     if (r.firstWinnerEnds) parts.push('Quick win');
     if (r.chargeEnabled) parts.push('Focus Charge');
@@ -477,6 +504,7 @@ function cancelAnimations() {
   app.moveAnimToken += 1;
   app.rollingAnim = false;
   app.guestReceivedRollStart = false;
+  app.deferredOwnerAction = null;
   clearRollRecoveryTimer();
   dom.dieFace.classList.remove('is-rolling', 'is-six', 'is-miss');
   board.cancelAnimation();
@@ -619,6 +647,63 @@ function sanitizeStateForGuest(state) {
   return publicState;
 }
 
+function stopRushTimer() {
+  if (app.rushTimerInterval !== null) {
+    window.clearInterval(app.rushTimerInterval);
+    app.rushTimerInterval = null;
+  }
+  app.rushEndsAt = 0;
+  dom.rushClock.hidden = true;
+  dom.rushClock.classList.remove('is-urgent');
+}
+
+function updateRushClockDisplay() {
+  if (app.state.phase !== 'playing' || app.state.rules?.matchFormat !== 'rush' || !app.rushEndsAt) {
+    dom.rushClock.hidden = true;
+    return;
+  }
+  const remainMs = Math.max(0, app.rushEndsAt - Date.now());
+  const remainSec = Math.ceil(remainMs / 1000);
+  const mins = Math.floor(remainSec / 60);
+  const secs = remainSec % 60;
+  dom.rushClock.hidden = false;
+  dom.rushClockVal.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  dom.rushClock.classList.toggle('is-urgent', remainSec <= 30);
+
+  if (remainMs <= 0 && isAuthority() && !app.rollingAnim && !board.isAnimating()) {
+    clearTimers();
+    stopRushTimer();
+    const ended = finishRushMatch(app.state);
+    if (!ended.error) {
+      app.state = ended.state;
+      app.displayDice = 0;
+      pushLog(ended.event ? ended.event.message : '');
+      announce(ended.event ? ended.event.message : '');
+      sound.playVictory();
+      broadcastState();
+      renderAll();
+    }
+  }
+}
+
+function startRushTimer(syncedRushEndsAt = 0) {
+  if (app.state.phase !== 'playing' || app.state.rules?.matchFormat !== 'rush' || app.ownerMissing) {
+    stopRushTimer();
+    return;
+  }
+  if (syncedRushEndsAt > Date.now()) {
+    app.rushEndsAt = syncedRushEndsAt;
+  } else if (isAuthority() && app.rushEndsAt <= Date.now()) {
+    app.rushEndsAt = Date.now() + RUSH_DURATION_SEC * 1000;
+  } else if (!app.rushEndsAt) {
+    return;
+  }
+  updateRushClockDisplay();
+  if (app.rushTimerInterval === null) {
+    app.rushTimerInterval = window.setInterval(updateRushClockDisplay, 250);
+  }
+}
+
 function broadcastState() {
   if (app.mode !== 'f4t' || !isAuthority()) return;
   const targets = getOtherParticipants();
@@ -629,6 +714,7 @@ function broadcastState() {
     state: sanitizeStateForGuest(app.state),
     history: app.moveHistory.slice(0, 30),
     turnEndsAt: app.turnDeadline > Date.now() ? app.turnDeadline : 0,
+    rushEndsAt: app.state.phase === 'playing' && app.state.rules?.matchFormat === 'rush' && app.rushEndsAt > Date.now() ? app.rushEndsAt : 0,
   });
 }
 
@@ -753,9 +839,25 @@ function showLobbyError(msg) {
   dom.lobbyError.hidden = false;
 }
 
-const board = createBoardRenderer(dom.boardMount, (tokenIndex) => {
-  handleMoveRequest(tokenIndex);
-});
+function shortCornerSeatLabel(color) {
+  const seat = app.state.seats[color];
+  const meta = COLOR_META[color];
+  if (!seat || seat.type === 'empty') return meta.name;
+  if (seat.type === 'bot') return `${meta.name} Bot`;
+  if (app.mode === 'f4t' && seat.ownerId === app.me.id) return 'You';
+  return meta.name;
+}
+
+const board = createBoardRenderer(
+  dom.boardMount,
+  (tokenIndex) => {
+    handleMoveRequest(tokenIndex);
+  },
+  {
+    onRollClick: () => handleRollRequest(),
+    getSeatLabel: shortCornerSeatLabel,
+  }
+);
 
 function pruneDepartedSeats(state) {
   if (app.mode !== 'f4t') return false;
@@ -772,21 +874,55 @@ function pruneDepartedSeats(state) {
   return changed;
 }
 
+function clearDefaultBotIfMultiPlayer() {
+  if (app.state.phase !== 'lobby' || !app.autoDefaultBotColor) return false;
+  const botColor = app.autoDefaultBotColor;
+  const seat = app.state.seats[botColor];
+  if (!seat || seat.type !== 'bot') {
+    app.autoDefaultBotColor = null;
+    return false;
+  }
+  let humanCount = 0;
+  for (const color of COLORS) {
+    if (app.state.seats[color].type === 'human') humanCount += 1;
+  }
+  const hasMultiplePlayers =
+    humanCount >= 2 || (app.mode === 'f4t' && app.participants.length >= 2);
+  if (!hasMultiplePlayers) return false;
+  seat.type = 'empty';
+  seat.ownerId = null;
+  seat.ready = false;
+  seat.replacedOwnerId = null;
+  app.autoDefaultBotColor = null;
+  return true;
+}
+
 const bridge = createFree4TalkBridge({
   onMe(me) {
     const prevRole = app.me.role;
     const wasConnectedF4t = app.mode === 'f4t';
+    const wasOwnerMissing = app.ownerMissing;
     app.me = me;
     app.meReceived = true;
     app.mode = 'f4t';
     app.ownerMissing = false;
+    if (wasOwnerMissing || me.role === ROLE.OWNER) {
+      showNotice('');
+    }
     if (me.role === ROLE.OWNER && app.state.seats.ruby.ownerId === 'local-owner') {
       applySavedRulesToLobby(app.state);
       app.state.seats.ruby.ownerId = me.id;
       app.state.seats.ruby.type = 'human';
-      // Default to 1 human + 1 bot so a solo room owner can immediately test or wait for friends.
-      app.state.seats.saffron.type = 'bot';
-      app.state.seats.saffron.ownerId = null;
+      if (app.participants.length >= 2) {
+        app.state.seats.saffron.type = 'empty';
+        app.state.seats.saffron.ownerId = null;
+        app.autoDefaultBotColor = null;
+      } else {
+        // Default to 1 human + 1 bot so a solo room owner can immediately test or wait for friends.
+        app.state.seats.saffron.type = 'bot';
+        app.state.seats.saffron.ownerId = null;
+        app.autoDefaultBotColor = 'saffron';
+      }
       app.state.seq += 1;
     } else if (me.role === ROLE.GUEST && !app.syncedFromOwner) {
       // Clear local preview seat IDs so guests see waiting state until OWNER sync arrives.
@@ -794,6 +930,7 @@ const bridge = createFree4TalkBridge({
       app.state.seats.ruby.ownerId = null;
       app.state.seats.saffron.type = 'empty';
       app.state.seats.saffron.ownerId = null;
+      app.autoDefaultBotColor = null;
     }
     updateConnectionLabel();
     if (app.readyPending) {
@@ -826,12 +963,19 @@ const bridge = createFree4TalkBridge({
     if (isAuthority() && app.mode === 'f4t' && app.meReceived) {
       // Ensure OWNER keeps or drops departed guest seats cleanly.
       let changed = false;
+      let departed = false;
       if (app.state.phase === 'lobby') {
-        changed = pruneDepartedSeats(app.state);
+        departed = pruneDepartedSeats(app.state);
+        changed = departed;
+        if (clearDefaultBotIfMultiPlayer()) {
+          changed = true;
+        }
       }
       if (changed) {
         app.state.seq += 1;
-        pushLog('A participant left the lobby. Their seat is open.');
+        if (departed) {
+          pushLog('A participant left the lobby. Their seat is open.');
+        }
       }
       // Send fresh state to all current participants (covers late joiners).
       broadcastState();
@@ -842,6 +986,7 @@ const bridge = createFree4TalkBridge({
       if (app.ownerMissing) {
         clearRollRecoveryTimer();
         stopTurnTimer();
+        stopRushTimer();
         app.rollingAnim = false;
         app.guestReceivedRollStart = false;
         dom.dieFace.classList.remove('is-rolling');
@@ -921,6 +1066,7 @@ const bridge = createFree4TalkBridge({
     app.mode = 'local';
     app.me = { id: 'local-owner', role: ROLE.OWNER };
     app.state = applySavedRulesToLobby(createLobbyState('local-owner'));
+    app.autoDefaultBotColor = 'saffron';
     app.undoStack = [];
     app.consecutiveTimeouts = {};
     app.displayDice = 0;
@@ -932,6 +1078,7 @@ const bridge = createFree4TalkBridge({
 
 function switchToLocalPractice() {
   clearTimers();
+  stopRushTimer();
   cancelAnimations();
   if (dom.victoryDialog.open) dom.victoryDialog.close();
   if (dom.confirmLobbyDialog.open) dom.confirmLobbyDialog.close();
@@ -941,6 +1088,7 @@ function switchToLocalPractice() {
   app.ownerMissing = false;
   app.me = { id: 'local-owner', role: ROLE.OWNER };
   app.state = applySavedRulesToLobby(createLobbyState('local-owner'));
+  app.autoDefaultBotColor = 'saffron';
   app.moveHistory = [];
   app.undoStack = [];
   app.consecutiveTimeouts = {};
@@ -978,6 +1126,7 @@ function handleOwnerMessage(from, msg) {
       state: sanitizeStateForGuest(app.state),
       history: app.moveHistory.slice(0, 30),
       turnEndsAt: app.turnDeadline > Date.now() ? app.turnDeadline : 0,
+      rushEndsAt: app.state.phase === 'playing' && app.state.rules?.matchFormat === 'rush' && app.rushEndsAt > Date.now() ? app.rushEndsAt : 0,
     });
     return;
   }
@@ -999,6 +1148,7 @@ function handleOwnerMessage(from, msg) {
     seat.type = 'human';
     seat.ownerId = from;
     seat.ready = false;
+    clearDefaultBotIfMultiPlayer();
     app.state.seq += 1;
     pushLog(`A player joined the ${COLOR_META[color].name} seat.`);
     broadcastState();
@@ -1039,27 +1189,39 @@ function handleOwnerMessage(from, msg) {
     if (!COLORS.includes(color)) return;
     const seat = app.state.seats[color];
     if (seat && seat.type === 'bot' && seat.replacedOwnerId === from) {
-      seat.type = 'human';
-      seat.ownerId = from;
-      seat.replacedOwnerId = null;
-      app.consecutiveTimeouts[color] = 0;
-      app.state.seq += 1;
-      pushLog(`${COLOR_META[color].name} reclaimed their seat.`);
-      announce(`${COLOR_META[color].name} reclaimed their seat.`);
-      renderAll();
-      if (app.state.currentColor === color && !app.rollingAnim && !board.isAnimating()) {
-        scheduleAutomation();
-      }
-      broadcastState();
+      reclaimSeatFromBot(color, from);
     }
     return;
   }
 
+  if (msg.type === 'HAND_TO_BOT' && app.state.phase === 'playing') {
+    const color = msg.color;
+    if (!COLORS.includes(color)) return;
+    const seat = app.state.seats[color];
+    if (seat && seat.type === 'human' && seat.ownerId === from) {
+      replaceSeatWithBot(color, { reason: 'voluntary' });
+    }
+    return;
+  }
+
+  const runOrDeferOwnerTurnAction = (fn) => {
+    if (app.rollingAnim || board.isAnimating()) {
+      app.deferredOwnerAction = fn;
+    } else {
+      fn();
+    }
+  };
+
   if (msg.type === 'ROLL_DICE' && app.state.phase === 'playing') {
     const seat = app.state.seats[app.state.currentColor];
     if (seat.type === 'human' && seat.ownerId === from && app.state.turnPhase === 'roll') {
-      app.consecutiveTimeouts[app.state.currentColor] = 0;
-      executeRoll();
+      runOrDeferOwnerTurnAction(() => {
+        const curSeat = app.state.seats[app.state.currentColor];
+        if (app.state.phase !== 'playing' || app.state.turnPhase !== 'roll') return;
+        if (curSeat?.type !== 'human' || curSeat.ownerId !== from) return;
+        app.consecutiveTimeouts[app.state.currentColor] = 0;
+        executeRoll();
+      });
     }
     return;
   }
@@ -1067,8 +1229,13 @@ function handleOwnerMessage(from, msg) {
   if (msg.type === 'CHOICE_ROLL' && app.state.phase === 'playing') {
     const seat = app.state.seats[app.state.currentColor];
     if (seat.type === 'human' && seat.ownerId === from && app.state.turnPhase === 'roll') {
-      app.consecutiveTimeouts[app.state.currentColor] = 0;
-      executeChoiceRoll();
+      runOrDeferOwnerTurnAction(() => {
+        const curSeat = app.state.seats[app.state.currentColor];
+        if (app.state.phase !== 'playing' || app.state.turnPhase !== 'roll') return;
+        if (curSeat?.type !== 'human' || curSeat.ownerId !== from) return;
+        app.consecutiveTimeouts[app.state.currentColor] = 0;
+        executeChoiceRoll();
+      });
     }
     return;
   }
@@ -1082,8 +1249,13 @@ function handleOwnerMessage(from, msg) {
       app.state.turnPhase === 'choose_die' &&
       (optIdx === 0 || optIdx === 1)
     ) {
-      app.consecutiveTimeouts[app.state.currentColor] = 0;
-      executeSelectDie(optIdx);
+      runOrDeferOwnerTurnAction(() => {
+        const curSeat = app.state.seats[app.state.currentColor];
+        if (app.state.phase !== 'playing' || app.state.turnPhase !== 'choose_die') return;
+        if (curSeat?.type !== 'human' || curSeat.ownerId !== from) return;
+        app.consecutiveTimeouts[app.state.currentColor] = 0;
+        executeSelectDie(optIdx);
+      });
     }
     return;
   }
@@ -1120,8 +1292,13 @@ function handleOwnerMessage(from, msg) {
       idx >= 0 &&
       idx < TOKENS_PER_PLAYER
     ) {
-      app.consecutiveTimeouts[app.state.currentColor] = 0;
-      executeMove(idx);
+      runOrDeferOwnerTurnAction(() => {
+        const curSeat = app.state.seats[app.state.currentColor];
+        if (app.state.phase !== 'playing' || app.state.turnPhase !== 'move') return;
+        if (curSeat?.type !== 'human' || curSeat.ownerId !== from) return;
+        app.consecutiveTimeouts[app.state.currentColor] = 0;
+        executeMove(idx);
+      });
     }
   }
 }
@@ -1188,9 +1365,10 @@ function handleGuestMessage(from, msg) {
     app.lastQueuedSyncPhase = incoming.phase;
     const historyCopy = Array.isArray(msg.history) ? msg.history.slice(0, 30) : null;
     const syncedTurnEndsAt = Number(msg.turnEndsAt) || 0;
+    const syncedRushEndsAt = Number(msg.rushEndsAt) || 0;
 
     app.guestSyncQueue = app.guestSyncQueue
-      .then(() => applyGuestStateSync(incoming, historyCopy, syncedTurnEndsAt, isNewHostSession))
+      .then(() => applyGuestStateSync(incoming, historyCopy, syncedTurnEndsAt, isNewHostSession, syncedRushEndsAt))
       .catch(() => {
         clearRollRecoveryTimer();
         app.rollingAnim = false;
@@ -1199,7 +1377,7 @@ function handleGuestMessage(from, msg) {
   }
 }
 
-async function applyGuestStateSync(incoming, historyCopy, syncedTurnEndsAt, isNewHostSession = false) {
+async function applyGuestStateSync(incoming, historyCopy, syncedTurnEndsAt, isNewHostSession = false, syncedRushEndsAt = 0) {
   clearRollRecoveryTimer();
   const prevPhase = app.state.phase;
   const prevTurnPhase = app.state.turnPhase;
@@ -1252,7 +1430,7 @@ async function applyGuestStateSync(incoming, historyCopy, syncedTurnEndsAt, isNe
       app.rollingAnim = false;
       app.guestReceivedRollStart = false;
       dom.dieFace.classList.remove('is-rolling');
-      sound.playDiceLand(ev.dice);
+      sound.playDiceLand(ev.dice, { suppressSixChime: ev.type === 'triple_six' });
       if (ev.type === 'triple_six') {
         board.showCallout('Three 6s, pass', 'miss');
       } else if (ev.type === 'no_moves') {
@@ -1300,6 +1478,11 @@ async function applyGuestStateSync(incoming, historyCopy, syncedTurnEndsAt, isNe
   } else {
     stopTurnTimer();
   }
+  if (app.state.phase === 'playing' && app.state.rules?.matchFormat === 'rush') {
+    startRushTimer(syncedRushEndsAt);
+  } else {
+    stopRushTimer();
+  }
 }
 
 function showIncomingReaction(color, reactionId) {
@@ -1339,6 +1522,7 @@ function showEventCallout(ev) {
 
 async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = false, suspense = 'normal', nearMiss = null) {
   const token = ++app.diceRollToken;
+  board.clearCallout();
   const reduced =
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -1374,7 +1558,7 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
   app.displayDice = finalValue;
   dom.dieFace.classList.remove('is-rolling');
   dom.dieFace.innerHTML = renderDieSvg(finalValue);
-  sound.playDiceLand(finalValue);
+  sound.playDiceLand(finalValue, { suppressSixChime: outcomeType === 'triple_six' });
 
   if (outcomeType === 'triple_six') {
     dom.dieFace.classList.add('is-miss');
@@ -1458,6 +1642,7 @@ function handleMoveRequest(tokenIndex) {
     if (ownerId) {
       stopTurnTimer();
       bridge.sendTcp(ownerId, { type: 'MOVE_TOKEN', tokenIndex });
+      startGuestRollRecovery();
     }
     return;
   }
@@ -1480,6 +1665,7 @@ function handleChoiceRollRequest() {
     if (ownerId) {
       stopTurnTimer();
       bridge.sendTcp(ownerId, { type: 'CHOICE_ROLL' });
+      startGuestRollRecovery();
     }
     return;
   }
@@ -1500,6 +1686,7 @@ function handleSelectDieRequest(optionIndex) {
     if (ownerId) {
       stopTurnTimer();
       bridge.sendTcp(ownerId, { type: 'SELECT_DIE', optionIndex });
+      startGuestRollRecovery();
     }
     return;
   }
@@ -1512,6 +1699,7 @@ function handleSelectDieRequest(optionIndex) {
 function executeChoiceRoll() {
   if (app.rollingAnim || board.isAnimating()) return;
   clearTimers();
+  board.clearCallout();
   const res = applyChoiceRoll(app.state);
   if (res.error) return;
   if (app.mode === 'f4t' && isAuthority()) {
@@ -1527,6 +1715,7 @@ function executeChoiceRoll() {
   renderAll();
   scheduleAutomation();
   broadcastState();
+  flushDeferredOwnerAction();
 }
 
 async function executeSelectDie(optionIndex) {
@@ -1542,7 +1731,7 @@ async function executeSelectDie(optionIndex) {
 
   app.state = res.state;
   app.displayDice = res.state.dice || rolledValue;
-  sound.playDiceLand(rolledValue);
+  sound.playDiceLand(rolledValue, { suppressSixChime: outcomeType === 'triple_six' });
   if (outcomeType === 'triple_six') {
     sound.playForfeit();
     board.showCallout('Three 6s, pass', 'miss');
@@ -1564,6 +1753,7 @@ async function executeSelectDie(optionIndex) {
   renderAll();
   scheduleAutomation();
   broadcastState();
+  flushDeferredOwnerAction();
 }
 
 function handleReactionClick(reactionId) {
@@ -1638,11 +1828,21 @@ async function executeRoll() {
   renderAll();
   scheduleAutomation();
   broadcastState();
+  flushDeferredOwnerAction();
+}
+
+function flushDeferredOwnerAction() {
+  const deferred = app.deferredOwnerAction;
+  if (deferred && !app.rollingAnim && !board.isAnimating()) {
+    app.deferredOwnerAction = null;
+    deferred();
+  }
 }
 
 async function executeMove(tokenIndex) {
   if (app.rollingAnim || board.isAnimating()) return;
   clearTimers();
+  board.clearCallout();
   const prevState = app.state;
   const color = prevState.currentColor;
   const fromPos = prevState.tokens[color][tokenIndex];
@@ -1674,6 +1874,7 @@ async function executeMove(tokenIndex) {
   renderAll();
   scheduleAutomation();
   broadcastTurnTimer();
+  flushDeferredOwnerAction();
 }
 
 function scheduleAutomation() {
@@ -1732,6 +1933,7 @@ function scheduleAutomation() {
 
 function applyPlayerCountPreset(count) {
   if (!isAuthority() || app.state.phase !== 'lobby') return;
+  app.autoDefaultBotColor = null;
   const targetsByCount = {
     2: ['ruby', 'saffron'],
     3: ['ruby', 'emerald', 'saffron'],
@@ -1787,6 +1989,11 @@ function applyPlayerCountPreset(count) {
       }
     }
 
+    const hasMultiplePlayers = app.participants.length >= 2 || humans.length >= 2;
+    const fillUnfilledWithBot =
+      !hasMultiplePlayers || (count === 4 && app.state.rules.teamMode && app.participants.length < 4);
+    app.autoDefaultBotColor = !hasMultiplePlayers && count === 2 ? 'saffron' : null;
+
     for (const color of COLORS) {
       const seat = app.state.seats[color];
       seat.replacedOwnerId = null;
@@ -1800,7 +2007,7 @@ function applyPlayerCountPreset(count) {
         seat.ownerId = h.ownerId;
         seat.ready = h.ready;
       } else {
-        seat.type = 'bot';
+        seat.type = fillUnfilledWithBot ? 'bot' : 'empty';
         seat.ownerId = null;
         seat.ready = false;
       }
@@ -1813,6 +2020,67 @@ function applyPlayerCountPreset(count) {
   renderAll();
 }
 
+function updateRulesSummaryPill() {
+  if (!dom.rulesSummaryPill) return;
+  const r = app.state.rules || DEFAULT_RULES;
+  const dm = DICE_MODE_LABELS[r.diceMode] || 'Smooth Bag';
+  const timer = r.turnTimerSec ? `${r.turnTimerSec}s` : 'No timer';
+  let extras = 0;
+  if (r.captureToHome) extras += 1;
+  if (!r.tripleSixForfeit) extras += 1;
+  if (!r.autoMoveSingle) extras += 1;
+  if (r.captureBonus === false) extras += 1;
+  if (r.finishBonus === false) extras += 1;
+  if (r.teamMode) extras += 1;
+  if (r.firstWinnerEnds) extras += 1;
+  if (r.chargeEnabled) extras += 1;
+  if (r.blockadeEnabled) extras += 1;
+  dom.rulesSummaryPill.textContent = extras > 0 ? `${dm} · ${timer} · +${extras}` : `${dm} · ${timer}`;
+}
+
+function getUnseatedParticipants() {
+  if (app.mode !== 'f4t') return [];
+  const seated = new Set();
+  for (const c of COLORS) {
+    const seat = app.state.seats[c];
+    if (seat.type === 'human' && seat.ownerId) {
+      seated.add(seat.ownerId);
+    }
+  }
+  return app.participants.filter((p) => p && typeof p.id === 'string' && !seated.has(p.id));
+}
+
+function seatWaitingParticipants() {
+  if (!isAuthority() || app.mode !== 'f4t' || app.state.phase !== 'lobby') return;
+  const waiting = getUnseatedParticipants();
+  if (waiting.length === 0) return;
+
+  const preferredOrder = ['ruby', 'saffron', 'emerald', 'sapphire'];
+  let seatedAny = false;
+  for (const p of waiting) {
+    const openColor = preferredOrder.find((c) => app.state.seats[c].type === 'empty')
+      || (app.autoDefaultBotColor && app.state.seats[app.autoDefaultBotColor]?.type === 'bot' ? app.autoDefaultBotColor : null);
+    if (!openColor) break;
+    if (app.autoDefaultBotColor === openColor) {
+      app.autoDefaultBotColor = null;
+    }
+    const seat = app.state.seats[openColor];
+    seat.type = 'human';
+    seat.ownerId = p.id;
+    seat.ready = false;
+    seat.replacedOwnerId = null;
+    seatedAny = true;
+  }
+
+  if (seatedAny) {
+    clearDefaultBotIfMultiPlayer();
+    showLobbyError('');
+    app.state.seq += 1;
+    broadcastState();
+    renderAll();
+  }
+}
+
 function renderLobbyPanel() {
   const isHost = isAuthority();
   const activeCountNow = activeSeatColors(app.state).length;
@@ -1822,6 +2090,13 @@ function renderLobbyPanel() {
     const isSel = Number(btn.dataset.players) === activeCountNow;
     btn.classList.toggle('is-active', isSel);
     btn.setAttribute('aria-pressed', String(isSel));
+  }
+  const currentFmt = app.state.rules.matchFormat || 'classic';
+  for (const btn of dom.formatPresetRow?.querySelectorAll?.('button[data-format]') || []) {
+    const isSel = btn.dataset.format === currentFmt;
+    btn.classList.toggle('is-active', isSel);
+    btn.setAttribute('aria-pressed', String(isSel));
+    btn.disabled = !isHost;
   }
   if (app.mode === 'local') {
     const hasBot = COLORS.some((c) => app.state.seats[c].type === 'bot');
@@ -1835,7 +2110,7 @@ function renderLobbyPanel() {
   }
   dom.rulesFieldset.disabled = !isHost;
   dom.optDiceMode.value = app.state.rules.diceMode || 'bag';
-  dom.optMatchFormat.value = app.state.rules.matchFormat || 'classic';
+  dom.optCaptureToHome.checked = Boolean(app.state.rules.captureToHome);
   dom.optTripleSix.checked = app.state.rules.tripleSixForfeit;
   dom.optAutoMove.checked = app.state.rules.autoMoveSingle;
   dom.optCaptureBonus.checked = app.state.rules.captureBonus !== false;
@@ -1847,6 +2122,17 @@ function renderLobbyPanel() {
   dom.rowSeatsLocked.hidden = app.mode !== 'f4t';
   dom.optSeatsLocked.checked = Boolean(app.state.rules.seatsLocked);
   dom.optTurnTimer.value = String(app.state.rules.turnTimerSec ?? 20);
+  updateRulesSummaryPill();
+
+  const waitingGuests = isHost ? getUnseatedParticipants() : [];
+  const hasOpenCorner = COLORS.some((c) => app.state.seats[c].type === 'empty');
+  if (dom.btnSeatRoom) {
+    const showSeatBtn = isHost && app.mode === 'f4t' && waitingGuests.length > 0 && hasOpenCorner;
+    dom.btnSeatRoom.hidden = !showSeatBtn;
+    if (showSeatBtn) {
+      dom.btnSeatRoom.textContent = waitingGuests.length === 1 ? 'Seat Guest' : `Seat Guests (${waitingGuests.length})`;
+    }
+  }
 
   if (app.stats && app.stats.games > 0) {
     dom.lobbyStats.hidden = false;
@@ -1856,16 +2142,21 @@ function renderLobbyPanel() {
   }
 
   if (app.mode === 'local') {
-    dom.lobbyNote.textContent = 'Pick a preset or configure each corner seat, then start the match.';
+    dom.lobbyNote.hidden = true;
+    dom.lobbyNote.textContent = '';
   } else if (isHost) {
+    dom.lobbyNote.hidden = false;
     dom.lobbyNote.textContent =
       app.participants.length <= 1
-        ? 'Only you have Ludo Game open in this room. Play with bots now or wait for room members to open the app.'
-        : 'Assign room members or bots to seats, then start the match.';
+        ? 'Solo in room right now — start vs a bot or wait for friends.'
+        : waitingGuests.length > 0
+          ? `${waitingGuests.length} room member${waitingGuests.length === 1 ? ' is' : 's are'} unseated. Tap Seat Guests or let them sit.`
+          : 'Everyone is seated. Hit Start Match whenever you like.';
   } else {
+    dom.lobbyNote.hidden = false;
     dom.lobbyNote.textContent = app.state.rules.seatsLocked
-      ? 'Seats are locked by the room host. Waiting for match start.'
-      : 'Claim an open seat, mark Ready, and wait for the room host to start.';
+      ? 'Seats are locked by the host. Match starts soon.'
+      : 'Tap Sit Here on any empty corner, then wait for the host to start.';
   }
 
   const mySeatColor = COLORS.find(
@@ -1881,33 +2172,70 @@ function renderLobbyPanel() {
   for (const color of COLORS) {
     const meta = COLOR_META[color];
     const seat = app.state.seats[color];
-    const identityKey = `${isHost ? 1 : 0}:${seat.type}:${seat.ownerId || ''}:${seat.botStyle || ''}:${seat.ready ? 1 : 0}:${seatsLocked ? 1 : 0}:${app.mode}:${app.theme}:${mySeatColor || ''}:${participantsKey}`;
+    const identityKey = `${isHost ? 1 : 0}:${seat.type}:${seat.ownerId || ''}:${seat.botStyle || ''}:${seatsLocked ? 1 : 0}:${app.mode}:${app.theme}:${mySeatColor || ''}:${participantsKey}`;
     const prevRow = existingRows.get(color);
     if (prevRow && prevRow.dataset.identity === identityKey) {
       continue;
     }
 
     const row = document.createElement('div');
-    row.className = 'seat-setup-row';
+    row.className = `seat-setup-row seat-setup-row--${color}${seat.type === 'empty' ? ' is-empty' : ''}`;
     row.dataset.color = color;
     row.dataset.identity = identityKey;
+
+    const head = document.createElement('div');
+    head.className = 'seat-card-head';
 
     const emblem = document.createElement('span');
     emblem.className = `seat-emblem seat-emblem--${color}`;
     emblem.setAttribute('aria-hidden', 'true');
     emblem.innerHTML = renderShapeSvg(meta.shape);
-    row.appendChild(emblem);
+    head.appendChild(emblem);
 
-    const info = document.createElement('div');
-    info.className = 'seat-setup-info';
     const title = document.createElement('span');
     title.className = 'seat-setup-title';
-    title.textContent = `${meta.name} (${meta.shape})`;
-    info.appendChild(title);
+    title.textContent = meta.name;
+    head.appendChild(title);
 
-    const sub = document.createElement('div');
-    sub.className = 'seat-setup-sub';
-    if (seat.type === 'human' && app.mode === 'f4t' && seat.ownerId) {
+    if (isHost && seat.type === 'bot') {
+      const styleSelect = document.createElement('select');
+      styleSelect.className = 'bot-style-pill';
+      styleSelect.id = `bot-style-${color}`;
+      styleSelect.setAttribute('aria-label', `${meta.name} bot style`);
+      for (const st of BOT_STYLES) {
+        styleSelect.add(new Option(BOT_STYLE_LABELS[st], st));
+      }
+      styleSelect.value = seat.botStyle || 'hunter';
+      styleSelect.addEventListener('change', () => {
+        if (app.autoDefaultBotColor === color) {
+          app.autoDefaultBotColor = null;
+        }
+        seat.botStyle = styleSelect.value;
+        app.state.seq += 1;
+        broadcastState();
+        renderAll();
+        document.getElementById(`bot-style-${color}`)?.focus();
+      });
+      head.appendChild(styleSelect);
+    } else if (app.mode === 'f4t') {
+      const badge = document.createElement('span');
+      badge.className = 'seat-kind-pill';
+      if (seat.type === 'human') {
+        badge.textContent = seat.ownerId === app.me.id ? 'You' : 'Player';
+        badge.classList.add('is-human');
+      } else if (seat.type === 'bot') {
+        badge.textContent = BOT_STYLE_LABELS[seat.botStyle] || 'Bot';
+        badge.classList.add('is-bot');
+      } else {
+        badge.textContent = 'Empty';
+      }
+      head.appendChild(badge);
+    }
+    row.appendChild(head);
+
+    if (app.mode === 'f4t' && seat.type === 'human' && seat.ownerId) {
+      const sub = document.createElement('div');
+      sub.className = 'seat-setup-sub';
       const avSlot = document.createElement('span');
       avSlot.className = 'player-avatar-slot';
       avSlot.appendChild(getProfileElement('avatar', seat.ownerId, 'lobby'));
@@ -1916,67 +2244,82 @@ function renderLobbyPanel() {
       nmSlot.appendChild(getProfileElement('name', seat.ownerId, 'lobby'));
       sub.appendChild(avSlot);
       sub.appendChild(nmSlot);
-    } else if (seat.type === 'human') {
-      sub.textContent = 'Local player';
-    } else if (seat.type === 'bot') {
-      sub.textContent = `Bot (${BOT_STYLE_LABELS[seat.botStyle] || 'Hunter'})`;
-    } else {
-      sub.textContent = 'Seat open';
-    }
-    info.appendChild(sub);
-    row.appendChild(info);
-
-    if (seat.type === 'human' && app.mode === 'f4t' && seat.ready) {
-      const readyPill = document.createElement('span');
-      readyPill.className = 'seat-ready-pill';
-      readyPill.textContent = 'Ready';
-      row.appendChild(readyPill);
+      row.appendChild(sub);
     }
 
-    if (isHost) {
+    const actions = document.createElement('div');
+    actions.className = 'seat-card-actions';
+
+    if (isHost && app.mode === 'local') {
+      const seg = document.createElement('div');
+      seg.className = 'seat-mode-seg';
+      seg.setAttribute('role', 'group');
+      seg.setAttribute('aria-label', `${meta.name} seat mode`);
+      const options = [
+        { id: 'human', label: 'Human' },
+        { id: 'bot', label: 'Bot' },
+        { id: 'empty', label: 'Off' },
+      ];
+      for (const opt of options) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const active = seat.type === opt.id;
+        btn.className = `seat-mode-btn${active ? ' is-active' : ''}`;
+        btn.textContent = opt.label;
+        btn.setAttribute('aria-pressed', String(active));
+        btn.addEventListener('click', () => {
+          if (app.state.phase !== 'lobby' || seat.type === opt.id) return;
+          showLobbyError('');
+          if (app.autoDefaultBotColor === color) {
+            app.autoDefaultBotColor = null;
+          }
+          seat.type = opt.id;
+          seat.ownerId = opt.id === 'human' ? 'local-owner' : null;
+          if (opt.id === 'human') clearDefaultBotIfMultiPlayer();
+          app.state.seq += 1;
+          broadcastState();
+          renderAll();
+        });
+        seg.appendChild(btn);
+      }
+      actions.appendChild(seg);
+    } else if (isHost) {
       const select = document.createElement('select');
       select.className = 'seat-select';
       select.id = `seat-select-${color}`;
       select.name = `seat-${color}`;
       select.setAttribute('aria-label', `${meta.name} seat assignment`);
 
-      const optEmpty = new Option('Open', 'empty');
-      const optBot = new Option('Bot', 'bot');
-      select.add(optEmpty);
-      select.add(optBot);
+      select.add(new Option('Empty', 'empty'));
+      select.add(new Option('Bot', 'bot'));
 
-      if (app.mode === 'local') {
-        select.add(new Option('Human', 'human'));
-        select.value = seat.type;
-      } else {
-        let guestNum = 0;
-        app.participants.forEach((p) => {
-          const isMe = p.id === app.me.id;
-          if (!isMe) guestNum += 1;
-          const label = isMe ? 'You (Host)' : `Guest ${guestNum}`;
-          select.add(new Option(label, `p:${p.id}`));
-        });
-        if (seat.type === 'human' && seat.ownerId) {
-          const val = `p:${seat.ownerId}`;
-          if (![...select.options].some((o) => o.value === val)) {
-            select.add(new Option('Seated Guest', val));
-          }
-          select.value = val;
-        } else {
-          select.value = seat.type;
+      let guestNum = 0;
+      app.participants.forEach((p) => {
+        const isMe = p.id === app.me.id;
+        if (!isMe) guestNum += 1;
+        const label = isMe ? 'You (Host)' : `Guest ${guestNum}`;
+        select.add(new Option(label, `p:${p.id}`));
+      });
+      if (seat.type === 'human' && seat.ownerId) {
+        const val = `p:${seat.ownerId}`;
+        if (![...select.options].some((o) => o.value === val)) {
+          select.add(new Option('Seated Guest', val));
         }
+        select.value = val;
+      } else {
+        select.value = seat.type;
       }
 
       select.addEventListener('change', () => {
         if (app.state.phase !== 'lobby') return;
         showLobbyError('');
+        if (app.autoDefaultBotColor === color) {
+          app.autoDefaultBotColor = null;
+        }
         const val = select.value;
         if (val === 'empty' || val === 'bot') {
           seat.type = val;
           seat.ownerId = null;
-        } else if (val === 'human') {
-          seat.type = 'human';
-          seat.ownerId = 'local-owner';
         } else if (val.startsWith('p:')) {
           const pid = val.slice(2);
           for (const other of COLORS) {
@@ -1987,64 +2330,41 @@ function renderLobbyPanel() {
           }
           seat.type = 'human';
           seat.ownerId = pid;
+          clearDefaultBotIfMultiPlayer();
         }
         app.state.seq += 1;
         broadcastState();
         renderAll();
         document.getElementById(`seat-select-${color}`)?.focus();
       });
-      if (seat.type === 'bot') {
-        const styleSelect = document.createElement('select');
-        styleSelect.className = 'bot-style-select';
-        styleSelect.id = `bot-style-${color}`;
-        styleSelect.setAttribute('aria-label', `${meta.name} bot style`);
-        for (const st of BOT_STYLES) {
-          styleSelect.add(new Option(BOT_STYLE_LABELS[st], st));
-        }
-        styleSelect.value = seat.botStyle || 'hunter';
-        styleSelect.addEventListener('change', () => {
-          seat.botStyle = styleSelect.value;
-          app.state.seq += 1;
-          broadcastState();
-          renderAll();
-          document.getElementById(`bot-style-${color}`)?.focus();
-        });
-        row.appendChild(styleSelect);
-      }
-      row.appendChild(select);
+      actions.appendChild(select);
     } else {
-      // Guest controls: claim open seat, toggle ready, or leave own seat
+      // Guest controls: 1-tap sit/switch or leave own seat
       if (seat.type === 'human' && seat.ownerId === app.me.id) {
-        const readyBtn = document.createElement('button');
-        readyBtn.type = 'button';
-        readyBtn.className = 'seat-action-btn';
-        readyBtn.textContent = seat.ready ? 'Unready' : 'Ready';
-        readyBtn.addEventListener('click', () => {
-          const ownerId = findOwnerId();
-          if (ownerId) bridge.sendTcp(ownerId, { type: 'TOGGLE_READY', color });
-        });
-        row.appendChild(readyBtn);
-
         const actionBtn = document.createElement('button');
         actionBtn.type = 'button';
         actionBtn.className = 'seat-action-btn';
-        actionBtn.textContent = 'Leave';
+        actionBtn.textContent = 'Leave Seat';
         actionBtn.addEventListener('click', () => {
           const ownerId = findOwnerId();
           if (ownerId) bridge.sendTcp(ownerId, { type: 'LEAVE_SEAT', color });
         });
-        row.appendChild(actionBtn);
+        actions.appendChild(actionBtn);
       } else if (seat.type === 'empty' && !seatsLocked) {
         const actionBtn = document.createElement('button');
         actionBtn.type = 'button';
-        actionBtn.className = 'seat-action-btn';
-        actionBtn.textContent = mySeatColor ? 'Switch' : 'Sit';
+        actionBtn.className = 'seat-action-btn seat-action-btn--sit';
+        actionBtn.textContent = mySeatColor ? 'Switch Here' : 'Sit Here';
         actionBtn.addEventListener('click', () => {
           const ownerId = findOwnerId();
           if (ownerId) bridge.sendTcp(ownerId, { type: 'JOIN_SEAT', color });
         });
-        row.appendChild(actionBtn);
+        actions.appendChild(actionBtn);
       }
+    }
+
+    if (actions.children.length > 0) {
+      row.appendChild(actions);
     }
 
     if (prevRow) {
@@ -2055,13 +2375,21 @@ function renderLobbyPanel() {
   }
 
   const activeCount = activeSeatColors(app.state).length;
+  const botCount = COLORS.filter((c) => app.state.seats[c].type === 'bot').length;
   dom.btnStart.hidden = !isHost;
-  dom.btnStart.disabled = activeCount < 2;
-  if (isHost && activeCount < 2) {
-    showLobbyError('Activate at least 2 seats to start a match.');
-  } else {
-    showLobbyError('');
+  dom.btnStart.disabled = false;
+  if (isHost) {
+    if (activeCount < 2) {
+      dom.btnStart.textContent = activeCount === 0 ? 'Quick Start (1v1 Bot)' : 'Start vs Bot';
+    } else if (app.state.rules.teamMode && activeCount < 4) {
+      dom.btnStart.textContent = 'Fill Bots & Start 2v2';
+    } else if (botCount > 0 && activeCount === 2) {
+      dom.btnStart.textContent = 'Start Match (1v1)';
+    } else {
+      dom.btnStart.textContent = `Start Match (${activeCount}P)`;
+    }
   }
+  showLobbyError('');
 }
 
 function buildStakesText(state) {
@@ -2091,6 +2419,17 @@ function buildStakesText(state) {
   return { text: '', level: 'normal' };
 }
 
+function formatWinnerHeading(state) {
+  const winnerColor = state?.rankings?.[0];
+  if (!winnerColor || !COLOR_META[winnerColor]) return 'Match complete';
+  const winnerName = COLOR_META[winnerColor].name;
+  const partnerColor = state.rules?.teamMode ? TEAM_PARTNER[winnerColor] : null;
+  if (partnerColor && COLOR_META[partnerColor]) {
+    return `${winnerName} & ${COLOR_META[partnerColor].name} win`;
+  }
+  return `${winnerName} wins`;
+}
+
 function renderTurnCard() {
   const color = app.state.currentColor;
   const meta = COLOR_META[color];
@@ -2102,7 +2441,7 @@ function renderTurnCard() {
   dom.turnEmblem.className = `seat-emblem seat-emblem--${color}`;
   dom.turnEmblem.innerHTML = renderShapeSvg(meta.shape);
   dom.turnPlayer.textContent = isFinished
-    ? `${COLOR_META[app.state.rankings[0]].name} wins`
+    ? formatWinnerHeading(app.state)
     : seatDisplayName(color);
 
   if (isFinished) {
@@ -2188,6 +2527,24 @@ function renderTurnCard() {
   dom.btnUndo.disabled = app.rollingAnim || board.isAnimating();
 }
 
+function reclaimSeatFromBot(color, ownerId) {
+  if (!isAuthority() || app.state.phase !== 'playing') return;
+  const seat = app.state.seats[color];
+  if (!seat || seat.type !== 'bot' || seat.replacedOwnerId !== ownerId) return;
+  seat.type = 'human';
+  seat.ownerId = ownerId;
+  seat.replacedOwnerId = null;
+  app.consecutiveTimeouts[color] = 0;
+  app.state.seq += 1;
+  pushLog(`${COLOR_META[color].name} reclaimed their seat.`);
+  announce(`${COLOR_META[color].name} reclaimed their seat.`);
+  renderAll();
+  if (app.state.currentColor === color && !app.rollingAnim && !board.isAnimating()) {
+    scheduleAutomation();
+  }
+  broadcastState();
+}
+
 function replaceSeatWithBot(color, { reason = 'offline' } = {}) {
   if (!isAuthority() || app.state.phase !== 'playing') return;
   const seat = app.state.seats[color];
@@ -2200,7 +2557,9 @@ function replaceSeatWithBot(color, { reason = 'offline' } = {}) {
   app.state.seq += 1;
   const note = reason === 'AFK'
     ? `${COLOR_META[color].name} timed out twice and switched to a bot.`
-    : `${COLOR_META[color].name} switched to a bot.`;
+    : reason === 'voluntary'
+      ? `${COLOR_META[color].name} handed their seat to a bot.`
+      : `${COLOR_META[color].name} switched to a bot.`;
   pushLog(note);
   announce(note);
   renderAll();
@@ -2236,13 +2595,16 @@ function renderPlayersList() {
       Boolean(seat.ownerId) &&
       !presentIds.has(seat.ownerId);
     const showBotBtn = isOffline && isAuthority();
+    const showHandToBot =
+      app.state.phase === 'playing' &&
+      !showBotBtn &&
+      seat.type === 'human' &&
+      (app.mode === 'f4t' ? seat.ownerId === app.me.id : true);
     const canReclaim =
-      app.mode === 'f4t' &&
-      !isAuthority() &&
       app.state.phase === 'playing' &&
       seat.type === 'bot' &&
       seat.replacedOwnerId === app.me.id;
-    const identityKey = `${seat.type}:${seat.ownerId || ''}:${seat.replacedOwnerId || ''}:${seat.botStyle || ''}:${app.mode}:${app.theme}:${isOffline ? 1 : 0}:${showBotBtn ? 1 : 0}:${canReclaim ? 1 : 0}`;
+    const identityKey = `${seat.type}:${seat.ownerId || ''}:${seat.replacedOwnerId || ''}:${seat.botStyle || ''}:${app.mode}:${app.theme}:${isOffline ? 1 : 0}:${showBotBtn ? 1 : 0}:${showHandToBot ? 1 : 0}:${canReclaim ? 1 : 0}`;
 
     let li = existing.get(color);
     if (!li || li.dataset.identity !== identityKey) {
@@ -2302,6 +2664,13 @@ function renderPlayersList() {
 
       const prog = document.createElement('div');
       prog.className = 'player-progress';
+      const pips = document.createElement('span');
+      pips.className = 'player-pips';
+      pips.setAttribute('aria-hidden', 'true');
+      const progText = document.createElement('span');
+      progText.className = 'player-progress-text';
+      prog.appendChild(pips);
+      prog.appendChild(progText);
       body.appendChild(prog);
 
       li.appendChild(body);
@@ -2314,6 +2683,21 @@ function renderPlayersList() {
         botBtn.setAttribute('aria-label', `Replace offline ${meta.name} player with a bot`);
         botBtn.addEventListener('click', () => replaceSeatWithBot(color));
         li.appendChild(botBtn);
+      } else if (showHandToBot) {
+        const handBtn = document.createElement('button');
+        handBtn.type = 'button';
+        handBtn.className = 'seat-action-btn player-replace-btn';
+        handBtn.textContent = 'To Bot';
+        handBtn.setAttribute('aria-label', `Hand ${meta.name} seat over to a bot`);
+        handBtn.addEventListener('click', () => {
+          if (app.mode === 'f4t' && !isAuthority()) {
+            const ownerId = findOwnerId();
+            if (ownerId) bridge.sendTcp(ownerId, { type: 'HAND_TO_BOT', color });
+          } else {
+            replaceSeatWithBot(color, { reason: 'voluntary' });
+          }
+        });
+        li.appendChild(handBtn);
       } else if (canReclaim) {
         const reclaimBtn = document.createElement('button');
         reclaimBtn.type = 'button';
@@ -2321,8 +2705,12 @@ function renderPlayersList() {
         reclaimBtn.textContent = 'Reclaim';
         reclaimBtn.setAttribute('aria-label', `Reclaim ${meta.name} seat from bot`);
         reclaimBtn.addEventListener('click', () => {
-          const ownerId = findOwnerId();
-          if (ownerId) bridge.sendTcp(ownerId, { type: 'RECLAIM_SEAT', color });
+          if (app.mode === 'f4t' && !isAuthority()) {
+            const ownerId = findOwnerId();
+            if (ownerId) bridge.sendTcp(ownerId, { type: 'RECLAIM_SEAT', color });
+          } else {
+            reclaimSeatFromBot(color, app.me.id);
+          }
         });
         li.appendChild(reclaimBtn);
       }
@@ -2334,11 +2722,31 @@ function renderPlayersList() {
       tag.textContent = isCurrent ? 'Turn' : rankIdx !== -1 ? `#${rankIdx + 1}` : '';
       tag.hidden = tag.textContent === '';
     }
-    const prog = li.querySelector('.player-progress');
+    const prog = li.querySelector?.('.player-progress');
     if (prog) {
+      const pipsEl = prog.querySelector?.('.player-pips');
+      const progTextEl = prog.querySelector?.('.player-progress-text') || prog;
+      if (pipsEl) {
+        if (pipsEl.children.length !== totalTokens) {
+          pipsEl.innerHTML = '';
+          for (let i = 0; i < totalTokens; i += 1) {
+            const pip = document.createElement('span');
+            pip.className = 'player-pip';
+            pipsEl.appendChild(pip);
+          }
+        }
+        [...pipsEl.children].forEach((pip, idxPip) => {
+          pip.classList.toggle('is-home', idxPip < homeCount);
+        });
+      }
       const caps = app.state.capturesCount[color] || 0;
-      const chargeTxt = app.state.rules.chargeEnabled ? `, ${app.state.charge?.[color] || 0}/${MAX_CHARGE} focus` : '';
-      prog.textContent = `${homeCount}/${totalTokens} home, ${caps} capture${caps === 1 ? '' : 's'}${chargeTxt}`;
+      const isRush = app.state.rules.matchFormat === 'rush';
+      const scorePrefix = isRush ? `${app.state.telemetry?.score?.[color] || 0} pts · ` : '';
+      const lockSuffix = app.state.rules.captureToHome
+        ? ` · ${isHomeUnlocked(app.state, color) ? 'Unlocked' : 'Locked'}`
+        : '';
+      const chargeTxt = app.state.rules.chargeEnabled ? ` · ${app.state.charge?.[color] || 0}/${MAX_CHARGE}F` : '';
+      progTextEl.textContent = `${scorePrefix}${homeCount}/${totalTokens} · ${caps} cap${caps === 1 ? '' : 's'}${chargeTxt}${lockSuffix}`;
     }
 
     if (dom.playerList.children[idx] !== li) {
@@ -2353,6 +2761,9 @@ function renderRoomRoster() {
     return;
   }
   dom.roomRosterPanel.hidden = false;
+  if (dom.roomRosterCount) {
+    dom.roomRosterCount.textContent = String(app.participants.length);
+  }
   dom.roomRosterNote.textContent = `${app.participants.length} participant${app.participants.length === 1 ? '' : 's'} currently have Ludo Game open.`;
 
   const existing = new Map();
@@ -2392,6 +2803,9 @@ function renderRoomRoster() {
 
 function renderMoveLog() {
   dom.moveLog.innerHTML = '';
+  if (dom.moveLogCount) {
+    dom.moveLogCount.textContent = String(app.moveHistory.length);
+  }
   if (app.moveHistory.length === 0) {
     const li = document.createElement('li');
     li.textContent = 'No moves yet. Roll the die to begin.';
@@ -2417,9 +2831,11 @@ function renderVictoryDialog() {
   app.lastVictorySeq = app.state.seq;
   recordMatchStats(app.state);
 
-  const winnerColor = app.state.rankings[0];
-  dom.victoryTitle.textContent = `${COLOR_META[winnerColor].name} wins`;
-  dom.victorySub.textContent = 'All rankings are based on tokens reaching the center triangle.';
+  const isRush = app.state.rules?.matchFormat === 'rush';
+  dom.victoryTitle.textContent = formatWinnerHeading(app.state);
+  dom.victorySub.textContent = isRush
+    ? 'Ranked by Rush score (steps, captures, and home bonuses).'
+    : 'All rankings are based on tokens reaching the center triangle.';
 
   dom.standingsList.innerHTML = '';
   app.state.rankings.forEach((color, idx) => {
@@ -2440,7 +2856,10 @@ function renderVictoryDialog() {
     const caps = document.createElement('span');
     caps.className = 'standing-captures';
     const capNum = app.state.capturesCount[color] || 0;
-    caps.textContent = `${capNum} capture${capNum === 1 ? '' : 's'}`;
+    const scoreVal = app.state.telemetry?.score?.[color] || 0;
+    caps.textContent = isRush
+      ? `${scoreVal} pts · ${capNum} capture${capNum === 1 ? '' : 's'}`
+      : `${capNum} capture${capNum === 1 ? '' : 's'}`;
 
     li.appendChild(rank);
     li.appendChild(emblem);
@@ -2516,7 +2935,7 @@ function renderMinimized() {
     app.state.phase === 'lobby'
       ? 'Ludo Game (Lobby)'
       : app.state.phase === 'finished'
-        ? `${COLOR_META[app.state.rankings[0]].name} wins`
+        ? formatWinnerHeading(app.state)
         : `${seatDisplayName(color)} turn`;
   dom.minSub.textContent = 'Audio muted while minimized';
   dom.minDie.innerHTML = renderDieSvg(app.state.dice || 0);
@@ -2526,6 +2945,11 @@ function renderAll() {
   const isConnecting = app.mode === 'connecting';
   const isLobby = app.state.phase === 'lobby';
   const isActive = app.state.phase === 'playing' || app.state.phase === 'finished';
+
+  if (document.body?.dataset) {
+    document.body.dataset.phase = isConnecting ? 'connecting' : app.state.phase;
+    document.body.dataset.mode = app.mode;
+  }
 
   dom.loadingPanel.hidden = !isConnecting;
   dom.lobbyPanel.hidden = isConnecting || !isLobby;
@@ -2540,10 +2964,13 @@ function renderAll() {
     const fmt = app.state.rules.matchFormat === 'sprint'
       ? ' · Sprint'
       : app.state.rules.matchFormat === 'open'
-        ? ' · Open Start'
-        : '';
+        ? ' · Fast Start'
+        : app.state.rules.matchFormat === 'rush'
+          ? ' · 5m Rush'
+          : '';
     const teamTag = app.state.rules.teamMode ? ' · 2v2' : '';
-    dom.matchModeBadge.textContent = `${dm}${fmt}${teamTag}`;
+    const killTag = app.state.rules.captureToHome ? ' · Kill-Home' : '';
+    dom.matchModeBadge.textContent = `${dm}${fmt}${teamTag}${killTag}`;
     dom.matchModeBadge.classList.toggle('is-director', app.state.rules.diceMode === 'director');
     dom.matchModeBadge.hidden = false;
   } else {
@@ -2560,7 +2987,7 @@ function renderAll() {
       renderMoveLog();
       dom.boardCaption.textContent =
         app.state.phase === 'finished'
-          ? `${COLOR_META[app.state.rankings[0]].name} won the match.`
+          ? `${formatWinnerHeading(app.state)} the match.`
           : app.state.turnPhase === 'move' && isLocalUsersTurn()
             ? 'Tap a ringed token or press keys 1 to 4 to move.'
             : `${COLOR_META[app.state.currentColor].name} turn.`;
@@ -2572,7 +2999,19 @@ function renderAll() {
     app.state.phase === 'playing' && app.state.turnPhase === 'move' && isLocalUsersTurn()
       ? getLegalMoves(app.state, app.state.currentColor, app.state.dice)
       : [];
-  board.render(app.state, legalMoves, isLocalUsersTurn());
+  const canRollOnBoard =
+    app.state.phase === 'playing' &&
+    app.state.turnPhase === 'roll' &&
+    isLocalUsersTurn() &&
+    !board.isAnimating() &&
+    !app.rollingAnim;
+  board.render(app.state, legalMoves, isLocalUsersTurn(), { canRoll: canRollOnBoard });
+
+  if (app.state.phase !== 'playing' || app.state.rules?.matchFormat !== 'rush') {
+    stopRushTimer();
+  } else {
+    updateRushClockDisplay();
+  }
 
   renderMinimized();
   renderVictoryDialog();
@@ -2699,6 +3138,7 @@ dom.btnResetPrefs.addEventListener('click', () => {
 
 function performReturnToLobby() {
   clearTimers();
+  stopRushTimer();
   cancelAnimations();
   if (dom.victoryDialog.open) dom.victoryDialog.close();
   if (dom.confirmLobbyDialog.open) dom.confirmLobbyDialog.close();
@@ -2708,6 +3148,9 @@ function performReturnToLobby() {
     app.state.seats[color].replacedOwnerId = null;
   }
   app.state = resetToLobby(app.state);
+  if (clearDefaultBotIfMultiPlayer()) {
+    app.state.seq += 1;
+  }
   app.moveHistory = [];
   app.undoStack = [];
   app.consecutiveTimeouts = {};
@@ -2739,13 +3182,48 @@ dom.noticeAction.addEventListener('click', () => {
   }
 });
 
+dom.btnPlayLocalNow?.addEventListener('click', () => {
+  if (app.mode !== 'connecting') return;
+  bridge.destroy();
+  switchToLocalPractice();
+  showNotice('');
+});
+
+dom.btnSeatRoom?.addEventListener('click', () => {
+  seatWaitingParticipants();
+});
+
 dom.btnStart.addEventListener('click', () => {
   if (!isAuthority()) return;
   cancelAnimations();
+  app.autoDefaultBotColor = null;
   for (const color of COLORS) {
     app.state.seats[color].ready = false;
     app.state.seats[color].replacedOwnerId = null;
   }
+
+  let active = activeSeatColors(app.state);
+  if (app.state.rules?.teamMode && active.length < 4) {
+    for (const color of COLORS) {
+      if (app.state.seats[color].type === 'empty') {
+        app.state.seats[color].type = 'bot';
+        app.state.seats[color].ownerId = null;
+      }
+    }
+    active = activeSeatColors(app.state);
+  } else if (active.length < 2) {
+    if (active.length === 0) {
+      app.state.seats.ruby.type = 'human';
+      app.state.seats.ruby.ownerId = app.mode === 'f4t' ? app.me.id : 'local-owner';
+    }
+    const preferredOpposites = ['saffron', 'emerald', 'sapphire', 'ruby'];
+    const botColor = preferredOpposites.find((c) => app.state.seats[c].type === 'empty');
+    if (botColor) {
+      app.state.seats[botColor].type = 'bot';
+      app.state.seats[botColor].ownerId = null;
+    }
+  }
+
   const started = startGame(app.state);
   if (started.error) {
     showLobbyError(started.error);
@@ -2759,6 +3237,12 @@ dom.btnStart.addEventListener('click', () => {
   app.displayDice = 0;
   app.lastVictorySeq = -1;
   announce(started.state.lastEvent.message);
+  if (app.state.rules?.matchFormat === 'rush') {
+    app.rushEndsAt = Date.now() + RUSH_DURATION_SEC * 1000;
+    startRushTimer(app.rushEndsAt);
+  } else {
+    stopRushTimer();
+  }
   broadcastState();
   renderAll();
   if (dom.tableRail) dom.tableRail.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2775,14 +3259,13 @@ dom.optDiceMode.addEventListener('change', () => {
   renderAll();
 });
 
-dom.optMatchFormat.addEventListener('change', () => {
+dom.optCaptureToHome.addEventListener('change', () => {
   if (!isAuthority() || app.state.phase !== 'lobby') return;
-  app.state.rules.matchFormat = dom.optMatchFormat.value;
-  app.state.tokens = createFreshTokens(app.state.rules.matchFormat);
+  app.state.rules.captureToHome = dom.optCaptureToHome.checked;
   app.state.seq += 1;
   saveRulesToStorage();
+  updateRulesSummaryPill();
   broadcastState();
-  renderAll();
 });
 
 dom.optTripleSix.addEventListener('change', () => {
@@ -2790,6 +3273,7 @@ dom.optTripleSix.addEventListener('change', () => {
   app.state.rules.tripleSixForfeit = dom.optTripleSix.checked;
   app.state.seq += 1;
   saveRulesToStorage();
+  updateRulesSummaryPill();
   broadcastState();
 });
 
@@ -2798,6 +3282,7 @@ dom.optAutoMove.addEventListener('change', () => {
   app.state.rules.autoMoveSingle = dom.optAutoMove.checked;
   app.state.seq += 1;
   saveRulesToStorage();
+  updateRulesSummaryPill();
   broadcastState();
 });
 
@@ -2806,6 +3291,7 @@ dom.optCaptureBonus.addEventListener('change', () => {
   app.state.rules.captureBonus = dom.optCaptureBonus.checked;
   app.state.seq += 1;
   saveRulesToStorage();
+  updateRulesSummaryPill();
   broadcastState();
 });
 
@@ -2814,6 +3300,7 @@ dom.optFinishBonus.addEventListener('change', () => {
   app.state.rules.finishBonus = dom.optFinishBonus.checked;
   app.state.seq += 1;
   saveRulesToStorage();
+  updateRulesSummaryPill();
   broadcastState();
 });
 
@@ -2827,7 +3314,9 @@ dom.optTeamMode.addEventListener('change', () => {
   }
   app.state.seq += 1;
   saveRulesToStorage();
+  updateRulesSummaryPill();
   broadcastState();
+  renderAll();
 });
 
 dom.optFirstWinner.addEventListener('change', () => {
@@ -2835,6 +3324,7 @@ dom.optFirstWinner.addEventListener('change', () => {
   app.state.rules.firstWinnerEnds = dom.optFirstWinner.checked;
   app.state.seq += 1;
   saveRulesToStorage();
+  updateRulesSummaryPill();
   broadcastState();
 });
 
@@ -2843,6 +3333,7 @@ dom.optCharge.addEventListener('change', () => {
   app.state.rules.chargeEnabled = dom.optCharge.checked;
   app.state.seq += 1;
   saveRulesToStorage();
+  updateRulesSummaryPill();
   broadcastState();
 });
 
@@ -2851,6 +3342,7 @@ dom.optBlockade.addEventListener('change', () => {
   app.state.rules.blockadeEnabled = dom.optBlockade.checked;
   app.state.seq += 1;
   saveRulesToStorage();
+  updateRulesSummaryPill();
   broadcastState();
 });
 
@@ -2866,7 +3358,22 @@ dom.optTurnTimer.addEventListener('change', () => {
   app.state.rules.turnTimerSec = Number(dom.optTurnTimer.value) || 0;
   app.state.seq += 1;
   saveRulesToStorage();
+  updateRulesSummaryPill();
   broadcastState();
+});
+
+dom.formatPresetRow?.addEventListener('click', (event) => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  const btn = event.target.closest('button[data-format]');
+  if (!btn) return;
+  const fmt = btn.dataset.format;
+  if (!['classic', 'open', 'sprint', 'rush'].includes(fmt)) return;
+  app.state.rules.matchFormat = fmt;
+  app.state.tokens = createFreshTokens(fmt);
+  app.state.seq += 1;
+  saveRulesToStorage();
+  broadcastState();
+  renderAll();
 });
 
 // Preload CC0 audio assets cleanly on first user interaction.
@@ -2915,6 +3422,12 @@ dom.btnPlayAgain.addEventListener('click', () => {
   app.consecutiveTimeouts = {};
   app.displayDice = 0;
   app.lastVictorySeq = -1;
+  if (app.state.rules?.matchFormat === 'rush') {
+    app.rushEndsAt = Date.now() + RUSH_DURATION_SEC * 1000;
+    startRushTimer(app.rushEndsAt);
+  } else {
+    stopRushTimer();
+  }
   broadcastState();
   renderAll();
   scheduleAutomation();

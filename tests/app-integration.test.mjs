@@ -241,3 +241,471 @@ test('Board renderer rotation, hover preview, and animation cancellation', () =>
   board.cancelAnimation();
   assert.equal(board.isAnimating(), false);
 });
+
+test('Free4Talk 2-3 player lobby removes default bots while preserving manual and solo bots', async () => {
+  const { win, parentWin, posted } = installDomGlobals({
+    hostname: 'localhost',
+    origin: 'http://localhost:8080',
+    search: '?f4t-dev=1',
+  });
+
+  const byId = new Map();
+  const makeAppNode = (tag, ns = null) => {
+    const node = createMockNode(tag, ns);
+    node.options = [];
+    node.open = false;
+    node.disabled = false;
+    node.hidden = false;
+    node.checked = false;
+    node.value = '';
+    node.focus = () => {};
+    node.scrollTo = () => {};
+    node.close = () => { node.open = false; };
+    node.showModal = () => { node.open = true; };
+    node.prepend = (child) => {
+      node.children.unshift(child);
+      child.parentElement = node;
+      return child;
+    };
+    node.insertBefore = (child, ref) => {
+      if (child.parentElement) {
+        const oldIdx = child.parentElement.children.indexOf(child);
+        if (oldIdx !== -1) child.parentElement.children.splice(oldIdx, 1);
+      }
+      const refIdx = ref ? node.children.indexOf(ref) : -1;
+      if (refIdx === -1) node.children.push(child);
+      else node.children.splice(refIdx, 0, child);
+      child.parentElement = node;
+      return child;
+    };
+    node.replaceChild = (next, prev) => {
+      const idx = node.children.indexOf(prev);
+      if (idx !== -1) {
+        node.children[idx] = next;
+        next.parentElement = node;
+        prev.parentElement = null;
+      }
+      return prev;
+    };
+    node.add = (opt) => {
+      node.options.push(opt);
+      node.children.push(opt);
+    };
+    node.querySelectorAll = () => [];
+    let currentId = '';
+    Object.defineProperty(node, 'id', {
+      get() { return currentId; },
+      set(val) {
+        currentId = String(val);
+        if (currentId) byId.set(currentId, node);
+      },
+    });
+    return node;
+  };
+
+  globalThis.Option = class {
+    constructor(text, value) {
+      this.text = text;
+      this.value = value;
+    }
+  };
+  globalThis.document.createElement = (tag) => makeAppNode(tag);
+  globalThis.document.createElementNS = (ns, tag) => makeAppNode(tag, ns);
+  globalThis.document.documentElement = makeAppNode('html');
+  globalThis.document.body = makeAppNode('body');
+  globalThis.document.getElementById = (id) => {
+    if (!byId.has(id)) {
+      const el = makeAppNode('div');
+      el.id = id;
+    }
+    return byId.get(id);
+  };
+  win.scrollTo = () => {};
+  win.setInterval = globalThis.setInterval.bind(globalThis);
+  win.clearInterval = globalThis.clearInterval.bind(globalThis);
+
+  const countRow = globalThis.document.getElementById('player-count-row');
+  const countBtns = [2, 3, 4].map((n) => {
+    const b = makeAppNode('button');
+    b.dataset.players = String(n);
+    return b;
+  });
+  countRow.querySelectorAll = () => countBtns;
+
+  const localRow = globalThis.document.getElementById('local-presets');
+  const localBtns = ['bots', 'pass'].map((m) => {
+    const b = makeAppNode('button');
+    b.dataset.localMode = m;
+    return b;
+  });
+  localRow.querySelectorAll = () => localBtns;
+
+  await import('../js/app.js');
+
+  const latestSyncState = () => {
+    for (let i = posted.length - 1; i >= 0; i -= 1) {
+      const data = posted[i]?.payload?.data;
+      if (data?.type === 'STATE_SYNC') return data.state;
+    }
+    return null;
+  };
+
+  // 1. Solo host starts with 1 human (ruby) + 1 default bot (saffron).
+  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'ME', data: { id: 'host-1', role: ROLE.OWNER } } });
+  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'PARTICIPANT_LIST', data: [{ id: 'host-1', role: ROLE.OWNER }] } });
+  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'READY' } });
+
+  // 2. When a 2nd player enters the room, the default bot is removed automatically.
+  win.emitMessage({
+    source: parentWin,
+    origin: 'http://localhost:8080',
+    data: { cmd: 'PARTICIPANT_LIST', data: [{ id: 'host-1', role: ROLE.OWNER }, { id: 'guest-2', role: ROLE.GUEST }] },
+  });
+  let synced = latestSyncState();
+  assert.ok(synced, 'Host should broadcast STATE_SYNC when 2nd participant arrives');
+  assert.equal(synced.seats.ruby.type, 'human');
+  assert.equal(synced.seats.saffron.type, 'empty', 'Default saffron bot must be removed for 2 players');
+
+  // 3. 2nd and 3rd players sit -> no bots at all.
+  win.emitMessage({
+    source: parentWin,
+    origin: 'http://localhost:8080',
+    data: { cmd: 'PARTICIPANT_LIST', data: [{ id: 'host-1', role: ROLE.OWNER }, { id: 'guest-2', role: ROLE.GUEST }, { id: 'guest-3', role: ROLE.GUEST }] },
+  });
+  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'MESSAGE', from: 'guest-2', data: { type: 'JOIN_SEAT', color: 'emerald' } } });
+  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'MESSAGE', from: 'guest-3', data: { type: 'JOIN_SEAT', color: 'sapphire' } } });
+  synced = latestSyncState();
+  assert.equal(synced.seats.ruby.type, 'human');
+  assert.equal(synced.seats.emerald.type, 'human');
+  assert.equal(synced.seats.sapphire.type, 'human');
+  assert.equal(synced.seats.saffron.type, 'empty');
+
+  // 4. Clicking 3 Players or 2 Players preset with multiple players does not inject bots.
+  countRow.dispatchEvent('click', { target: { closest: () => countBtns[1] } }); // 3 Players
+  synced = latestSyncState();
+  assert.equal(synced.seats.ruby.type, 'human');
+  assert.equal(synced.seats.emerald.type, 'human');
+  assert.equal(synced.seats.saffron.type, 'human');
+  assert.equal(synced.seats.sapphire.type, 'empty');
+
+  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'MESSAGE', from: 'guest-3', data: { type: 'LEAVE_SEAT', color: 'saffron' } } });
+  countRow.dispatchEvent('click', { target: { closest: () => countBtns[1] } }); // 3 Players with 2 seated humans + 3 room participants
+  synced = latestSyncState();
+  assert.equal(synced.seats.saffron.type, 'empty', '3 Players preset must keep 3rd seat open instead of adding a bot');
+
+  // 5. Manually choosing a bot in the seat dropdown keeps it even when players are present.
+  const saffronSelect = globalThis.document.getElementById('seat-select-saffron');
+  saffronSelect.value = 'bot';
+  saffronSelect.dispatchEvent('change');
+  synced = latestSyncState();
+  assert.equal(synced.seats.saffron.type, 'bot', 'Manually added bot must be preserved');
+});
+
+test('Board renderer corner HUD, tap-to-roll button, and stacked token badges', () => {
+  installDomGlobals();
+  const container = createMockNode('div');
+  let rolled = 0;
+  const board = createBoardRenderer(
+    container,
+    () => {},
+    {
+      onRollClick: () => { rolled += 1; },
+      getSeatLabel: (c) => (c === 'ruby' ? 'You' : 'Bot'),
+    }
+  );
+
+  let state = createLobbyState('p1');
+  state.rules.matchFormat = 'rush';
+  state = startGame(state).state;
+
+  // Turn phase roll: tap-to-roll button and corner pills appear in cornerLayer.
+  board.render(state, [], true, { canRoll: true });
+  const stage = container.children[0];
+  const cornerLayer = stage.children[5];
+  assert.equal(cornerLayer.getAttribute('class') ?? cornerLayer.className, 'board-corner-layer');
+  const rollBtns = cornerLayer.children.filter((n) => n.tagName === 'BUTTON');
+  assert.equal(rollBtns.length, 1);
+  rollBtns[0].dispatchEvent('click');
+  assert.equal(rolled, 1);
+
+  // Two legal tokens on the same square fan out with distinct numbered badges and an x2 stack tag.
+  state.tokens.ruby = [8, 8, -1, -1];
+  state.dice = 2;
+  state.turnPhase = 'move';
+  const legal = [
+    { tokenIndex: 0, fromPos: 8, toPos: 10, entersPlay: false, finishes: false, captures: [] },
+    { tokenIndex: 1, fromPos: 8, toPos: 10, entersPlay: false, finishes: false, captures: [] },
+  ];
+  board.render(state, legal, true, { canRoll: false });
+  const overlay = stage.children[1];
+  assert.equal(overlay.children.length, 2);
+  assert.notEqual(overlay.children[0].style.left, overlay.children[1].style.left);
+  assert.equal(overlay.children[0].children[0].textContent, '1');
+  assert.equal(overlay.children[1].children[0].textContent, '2');
+});
+
+test('Quick Start, Seat Guests, and format preset pills reduce start friction', async () => {
+  const { win, parentWin, posted } = installDomGlobals({
+    hostname: 'localhost',
+    origin: 'http://localhost:8080',
+    search: '?f4t-dev=1',
+  });
+
+  const byId = new Map();
+  const makeAppNode = (tag, ns = null) => {
+    const node = createMockNode(tag, ns);
+    node.options = [];
+    node.open = false;
+    node.disabled = false;
+    node.hidden = false;
+    node.checked = false;
+    node.value = '';
+    node.focus = () => {};
+    node.scrollTo = () => {};
+    node.close = () => { node.open = false; };
+    node.showModal = () => { node.open = true; };
+    node.prepend = (child) => {
+      node.children.unshift(child);
+      child.parentElement = node;
+      return child;
+    };
+    node.insertBefore = (child, ref) => {
+      if (child.parentElement) {
+        const oldIdx = child.parentElement.children.indexOf(child);
+        if (oldIdx !== -1) child.parentElement.children.splice(oldIdx, 1);
+      }
+      const refIdx = ref ? node.children.indexOf(ref) : -1;
+      if (refIdx === -1) node.children.push(child);
+      else node.children.splice(refIdx, 0, child);
+      child.parentElement = node;
+      return child;
+    };
+    node.replaceChild = (next, prev) => {
+      const idx = node.children.indexOf(prev);
+      if (idx !== -1) {
+        node.children[idx] = next;
+        next.parentElement = node;
+        prev.parentElement = null;
+      }
+      return prev;
+    };
+    node.add = (opt) => {
+      node.options.push(opt);
+      node.children.push(opt);
+    };
+    node.querySelectorAll = () => [];
+    node.querySelector = () => null;
+    let currentId = '';
+    Object.defineProperty(node, 'id', {
+      get() { return currentId; },
+      set(val) {
+        currentId = String(val);
+        if (currentId) byId.set(currentId, node);
+      },
+    });
+    return node;
+  };
+
+  globalThis.Option = class {
+    constructor(text, value) {
+      this.text = text;
+      this.value = value;
+    }
+  };
+  globalThis.document.createElement = (tag) => makeAppNode(tag);
+  globalThis.document.createElementNS = (ns, tag) => makeAppNode(tag, ns);
+  globalThis.document.documentElement = makeAppNode('html');
+  globalThis.document.body = makeAppNode('body');
+  globalThis.document.getElementById = (id) => {
+    if (!byId.has(id)) {
+      const el = makeAppNode('div');
+      el.id = id;
+    }
+    return byId.get(id);
+  };
+  win.scrollTo = () => {};
+  win.setInterval = globalThis.setInterval.bind(globalThis);
+  win.clearInterval = globalThis.clearInterval.bind(globalThis);
+
+  const formatRow = globalThis.document.getElementById('format-preset-row');
+  const formatBtns = ['classic', 'open', 'sprint', 'rush'].map((fmt) => {
+    const b = makeAppNode('button');
+    b.dataset.format = fmt;
+    return b;
+  });
+  formatRow.querySelectorAll = () => formatBtns;
+
+  await import('../js/app.js?t=quick-start');
+
+  const latestSyncState = () => {
+    for (let i = posted.length - 1; i >= 0; i -= 1) {
+      const data = posted[i]?.payload?.data;
+      if (data?.type === 'STATE_SYNC') return data.state;
+    }
+    return null;
+  };
+
+  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'ME', data: { id: 'host-a', role: ROLE.OWNER } } });
+  win.emitMessage({
+    source: parentWin,
+    origin: 'http://localhost:8080',
+    data: { cmd: 'PARTICIPANT_LIST', data: [{ id: 'host-a', role: ROLE.OWNER }, { id: 'guest-b', role: ROLE.GUEST }] },
+  });
+  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'READY' } });
+
+  // Format preset pill switches format in one click.
+  formatRow.dispatchEvent('click', { target: { closest: () => formatBtns[2] } }); // sprint
+  let synced = latestSyncState();
+  assert.equal(synced.rules.matchFormat, 'sprint');
+
+  // Seat Guests button seats waiting room members in one click.
+  const seatRoomBtn = globalThis.document.getElementById('btn-seat-room');
+  assert.equal(seatRoomBtn.hidden, false);
+  seatRoomBtn.dispatchEvent('click');
+  synced = latestSyncState();
+  assert.equal(synced.seats.ruby.ownerId, 'host-a');
+  assert.equal(synced.seats.saffron.ownerId, 'guest-b');
+
+  // Leaving guest seat leaves only 1 seat active, yet Start Match still auto-fills a bot and starts cleanly.
+  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'MESSAGE', from: 'guest-b', data: { type: 'LEAVE_SEAT', color: 'saffron' } } });
+  const btnStart = globalThis.document.getElementById('btn-start');
+  assert.equal(btnStart.disabled, false);
+  btnStart.dispatchEvent('click');
+  synced = latestSyncState();
+  assert.equal(synced.phase, 'playing');
+  assert.equal(synced.seats.saffron.type, 'bot');
+
+  // Clean up turn timer / automation intervals before test exits.
+  globalThis.document.getElementById('btn-confirm-lobby-yes').dispatchEvent('click');
+});
+
+test('Host can reclaim own seat from bot and deferred guest roll executes after host move animation', async () => {
+  const { win, parentWin, posted } = installDomGlobals({
+    hostname: 'localhost',
+    origin: 'http://localhost:8080',
+    search: '?f4t-dev=1',
+  });
+
+  const byId = new Map();
+  const makeAppNode = (tag, ns = null) => {
+    const node = createMockNode(tag, ns);
+    node.options = [];
+    node.open = false;
+    node.disabled = false;
+    node.hidden = false;
+    node.checked = false;
+    node.value = '';
+    node.focus = () => {};
+    node.scrollTo = () => {};
+    node.close = () => { node.open = false; };
+    node.showModal = () => { node.open = true; };
+    node.prepend = (child) => {
+      node.children.unshift(child);
+      child.parentElement = node;
+      return child;
+    };
+    node.insertBefore = (child, ref) => {
+      if (child.parentElement) {
+        const oldIdx = child.parentElement.children.indexOf(child);
+        if (oldIdx !== -1) child.parentElement.children.splice(oldIdx, 1);
+      }
+      const refIdx = ref ? node.children.indexOf(ref) : -1;
+      if (refIdx === -1) node.children.push(child);
+      else node.children.splice(refIdx, 0, child);
+      child.parentElement = node;
+      return child;
+    };
+    node.replaceChild = (next, prev) => {
+      const idx = node.children.indexOf(prev);
+      if (idx !== -1) {
+        node.children[idx] = next;
+        next.parentElement = node;
+        prev.parentElement = null;
+      }
+      return prev;
+    };
+    node.add = (opt) => {
+      node.options.push(opt);
+      node.children.push(opt);
+    };
+    node.querySelectorAll = () => [];
+    node.querySelector = () => null;
+    let currentId = '';
+    Object.defineProperty(node, 'id', {
+      get() { return currentId; },
+      set(val) {
+        currentId = String(val);
+        if (currentId) byId.set(currentId, node);
+      },
+    });
+    return node;
+  };
+
+  globalThis.Option = class {
+    constructor(text, value) {
+      this.text = text;
+      this.value = value;
+    }
+  };
+  globalThis.document.createElement = (tag) => makeAppNode(tag);
+  globalThis.document.createElementNS = (ns, tag) => makeAppNode(tag, ns);
+  globalThis.document.documentElement = makeAppNode('html');
+  globalThis.document.body = makeAppNode('body');
+  globalThis.document.getElementById = (id) => {
+    if (!byId.has(id)) {
+      const el = makeAppNode('div');
+      el.id = id;
+    }
+    return byId.get(id);
+  };
+  win.scrollTo = () => {};
+  win.setInterval = globalThis.setInterval.bind(globalThis);
+  win.clearInterval = globalThis.clearInterval.bind(globalThis);
+  win.matchMedia = () => ({ matches: true }); // Reduced motion so dice tumble resolves quickly
+
+  await import('../js/app.js?t=host-reclaim-and-race');
+
+  const latestSyncState = () => {
+    for (let i = posted.length - 1; i >= 0; i -= 1) {
+      const data = posted[i]?.payload?.data;
+      if (data?.type === 'STATE_SYNC') return data.state;
+    }
+    return null;
+  };
+
+  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'ME', data: { id: 'host-r', role: ROLE.OWNER } } });
+  win.emitMessage({
+    source: parentWin,
+    origin: 'http://localhost:8080',
+    data: { cmd: 'PARTICIPANT_LIST', data: [{ id: 'host-r', role: ROLE.OWNER }, { id: 'guest-r', role: ROLE.GUEST }] },
+  });
+  win.emitMessage({ source: parentWin, origin: 'http://localhost:8080', data: { cmd: 'READY' } });
+
+  // Seat guest in saffron and start match.
+  globalThis.document.getElementById('btn-seat-room').dispatchEvent('click');
+  globalThis.document.getElementById('btn-start').dispatchEvent('click');
+  let synced = latestSyncState();
+  assert.equal(synced.phase, 'playing');
+
+  // Host clicks "To Bot" on Ruby, then must be offered "Reclaim" and be able to reclaim Ruby.
+  const playerList = globalThis.document.getElementById('player-list');
+  const rubyLi = playerList.children.find((li) => li.dataset.color === 'ruby');
+  const toBotBtn = rubyLi.children.find((c) => c.tagName === 'BUTTON' && c.textContent === 'To Bot');
+  assert.ok(toBotBtn, 'Host should see To Bot button on own seat');
+  toBotBtn.dispatchEvent('click');
+
+  synced = latestSyncState();
+  assert.equal(synced.seats.ruby.type, 'bot');
+
+  const rubyLiBot = playerList.children.find((li) => li.dataset.color === 'ruby');
+  const reclaimBtn = rubyLiBot.children.find((c) => c.tagName === 'BUTTON' && c.textContent === 'Reclaim');
+  assert.ok(reclaimBtn, 'Host must see Reclaim button after handing own seat to a bot');
+  reclaimBtn.dispatchEvent('click');
+
+  synced = latestSyncState();
+  assert.equal(synced.seats.ruby.type, 'human');
+  assert.equal(synced.seats.ruby.ownerId, 'host-r');
+
+  // Clean up timers before exit.
+  globalThis.document.getElementById('btn-confirm-lobby-yes').dispatchEvent('click');
+});

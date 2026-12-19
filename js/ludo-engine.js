@@ -161,8 +161,9 @@ export const HOME_COL_START = 51;
 export const TOKENS_PER_PLAYER = 4;
 
 export const DICE_MODES = ['bag', 'fair', 'director'];
-export const MATCH_FORMATS = ['classic', 'open', 'sprint'];
+export const MATCH_FORMATS = ['classic', 'open', 'sprint', 'rush'];
 export const BOT_STYLES = ['hunter', 'sprinter', 'guardian'];
+export const RUSH_DURATION_SEC = 300;
 
 export const DICE_MODE_LABELS = {
   bag: 'Smooth Bag',
@@ -172,8 +173,9 @@ export const DICE_MODE_LABELS = {
 
 export const MATCH_FORMAT_LABELS = {
   classic: 'Classic (4 tokens)',
-  open: 'Open Start (1 out)',
+  open: 'Fast Start (1 out)',
   sprint: 'Sprint (2 tokens)',
+  rush: '5m Rush (Score)',
 };
 
 export const BOT_STYLE_LABELS = {
@@ -190,6 +192,7 @@ export const DEFAULT_RULES = {
   turnTimerSec: 20, // 0 = off, or 15 / 20 / 30
   diceMode: 'bag',
   matchFormat: 'classic',
+  captureToHome: false,
   chargeEnabled: false,
   blockadeEnabled: false,
   firstWinnerEnds: false,
@@ -379,6 +382,17 @@ export function getMovePathCoords(color, tokenIndex, fromPos, toPos) {
     steps.push(getTokenGridCoords(color, tokenIndex, 0));
     return steps;
   }
+  if (fromPos >= 0 && toPos >= 0 && toPos < fromPos) {
+    const startIdx = COLOR_META[color].startIndex;
+    for (let p = fromPos + 1; p <= 51; p += 1) {
+      const [c, r] = MAIN_TRACK[(startIdx + p) % 52];
+      steps.push([c + 0.5, r + 0.5]);
+    }
+    for (let p = 0; p <= toPos; p += 1) {
+      steps.push(getTokenGridCoords(color, tokenIndex, p));
+    }
+    return steps;
+  }
   for (let p = fromPos + 1; p <= toPos; p += 1) {
     steps.push(getTokenGridCoords(color, tokenIndex, p));
   }
@@ -417,7 +431,7 @@ export function createLobbyState(ownerId = 'local-owner') {
 
 export function createFreshTokens(format = 'classic') {
   const mk = () => {
-    if (format === 'open') return [0, -1, -1, -1];
+    if (format === 'open' || format === 'rush') return [0, -1, -1, -1];
     if (format === 'sprint') return [-1, -1, FINISH_POS, FINISH_POS];
     return [-1, -1, -1, -1];
   };
@@ -514,7 +528,7 @@ export function startGame(state, rng = null) {
   next.diceBags = createFreshDiceBags(rng);
   next.director = createFreshDirector();
   next.telemetry = createFreshTelemetry();
-  if (next.rules.matchFormat === 'open') {
+  if (next.rules.matchFormat === 'open' || next.rules.matchFormat === 'rush') {
     for (const c of active) {
       next.telemetry.score[c] = 1;
     }
@@ -605,11 +619,17 @@ function isTargetBlockaded(state, color, targetPos) {
   return getOpponentCountsAtGlobal(state, color, gIdx).hasBlockade;
 }
 
+export function isHomeUnlocked(state, color) {
+  if (!state?.rules?.captureToHome) return true;
+  return (state.capturesCount?.[color] || 0) > 0;
+}
+
 export function getLegalMoves(state, color, dice) {
   if (!dice || dice < 1 || dice > 6) return [];
   const list = [];
   const arr = state.tokens[color];
   const limit = getFormatTokenCount(state);
+  const homeUnlocked = isHomeUnlocked(state, color);
   for (let i = 0; i < limit; i += 1) {
     const pos = arr[i];
     if (pos === FINISH_POS) continue;
@@ -620,7 +640,11 @@ export function getLegalMoves(state, color, dice) {
       }
       continue;
     }
-    const target = pos + dice;
+    let target = pos + dice;
+    if (target >= HOME_COL_START && !homeUnlocked) {
+      if (target === HOME_COL_START) continue;
+      target -= 52;
+    }
     if (target > FINISH_POS) continue;
     if (isTargetBlockaded(state, color, target)) continue;
     list.push({
@@ -653,6 +677,13 @@ function allActiveTokensInYard(state, color) {
     if (pos >= 0) return false;
   }
   return hasActiveUnfinished;
+}
+
+function canOpponentReachStep(state, other, oPos, dist) {
+  if (oPos < 0 || oPos >= HOME_COL_START) return false;
+  const target = oPos + dist;
+  if (target < HOME_COL_START) return true;
+  return Boolean(state.rules?.captureToHome) && !isHomeUnlocked(state, other) && target !== HOME_COL_START;
 }
 
 /**
@@ -739,7 +770,7 @@ export function getRollStakes(state, color = state.currentColor) {
         if (oPos < 0 || oPos >= HOME_COL_START) continue;
         const oIdx = getGlobalTrackIndex(other, oPos);
         const dist = (gIdx - oIdx + 52) % 52;
-        if (dist >= 1 && dist <= 6 && oPos + dist < HOME_COL_START) {
+        if (dist >= 1 && dist <= 6 && canOpponentReachStep(state, other, oPos, dist)) {
           threatCount += 1;
           if (dist < nearestDie) nearestDie = dist;
         }
@@ -1098,7 +1129,12 @@ export function applyMove(state, tokenIndex) {
   ensureExtendedState(next);
   const name = COLOR_META[color].name;
   const rolledValue = next.dice;
-  const stepsMoved = chosen.fromPos < 0 ? 1 : chosen.toPos - chosen.fromPos;
+  const stepsMoved =
+    chosen.fromPos < 0
+      ? 1
+      : chosen.toPos < chosen.fromPos
+        ? chosen.toPos + 52 - chosen.fromPos
+        : chosen.toPos - chosen.fromPos;
 
   next.tokens[color][tokenIndex] = chosen.toPos;
   next.telemetry.score[color] = (next.telemetry.score[color] || 0) + stepsMoved;
@@ -1149,8 +1185,12 @@ export function applyMove(state, tokenIndex) {
     }
   }
 
+  const isRush = next.rules?.matchFormat === 'rush';
   const playerDone = isPlayerFinished(next, color);
   if (playerDone && !next.rankings.includes(color)) {
+    if (isRush) {
+      next.telemetry.score[color] = (next.telemetry.score[color] || 0) + 50;
+    }
     next.rankings.push(color);
   }
 
@@ -1178,17 +1218,25 @@ export function applyMove(state, tokenIndex) {
   // Check if match is over (first winner, team completion, or <= 1 unfinished player).
   const unfinished = next.turnOrder.filter((c) => !next.rankings.includes(c));
   const partner = TEAM_PARTNER[color];
+  const quickWon = Boolean(next.rules?.firstWinnerEnds) && next.rankings.length >= 1;
   const teamWon =
     Boolean(next.rules?.teamMode) &&
-    playerDone &&
     Boolean(partner) &&
-    next.rankings.includes(partner);
-  const quickWon = Boolean(next.rules?.firstWinnerEnds) && next.rankings.length >= 1;
+    ((playerDone && next.rankings.includes(partner)) || quickWon);
 
   if (quickWon || teamWon || unfinished.length <= 1) {
-    const remainingSorted = unfinished
+    if (teamWon && partner && !next.rankings.includes(partner)) {
+      next.rankings.push(partner);
+    }
+    const remainingUnfinished = next.turnOrder.filter((c) => !next.rankings.includes(c));
+    const remainingSorted = remainingUnfinished
       .slice()
-      .sort((a, b) => getPlayerProgress(next, b) - getPlayerProgress(next, a));
+      .sort((a, b) =>
+        isRush
+          ? (next.telemetry.score[b] || 0) - (next.telemetry.score[a] || 0) ||
+            getPlayerProgress(next, b) - getPlayerProgress(next, a)
+          : getPlayerProgress(next, b) - getPlayerProgress(next, a)
+      );
     for (const rem of remainingSorted) {
       next.rankings.push(rem);
     }
@@ -1282,6 +1330,57 @@ export function applyMove(state, tokenIndex) {
   return { state: next, error: null, event };
 }
 
+export function finishRushMatch(state) {
+  if (!state || state.phase !== 'playing') {
+    return { state, error: 'Match is not active.', event: null };
+  }
+  const next = cloneState(state);
+  ensureExtendedState(next);
+  const teamMode = Boolean(next.rules?.teamMode);
+  const unfinished = next.turnOrder.filter((c) => !next.rankings.includes(c));
+  const getTeamScore = (c) => {
+    const p = TEAM_PARTNER[c];
+    return (next.telemetry.score[c] || 0) + (p ? next.telemetry.score[p] || 0 : 0);
+  };
+  unfinished.sort((a, b) => {
+    if (teamMode) {
+      const tDiff = getTeamScore(b) - getTeamScore(a);
+      if (tDiff !== 0) return tDiff;
+    }
+    const sDiff = (next.telemetry.score[b] || 0) - (next.telemetry.score[a] || 0);
+    if (sDiff !== 0) return sDiff;
+    const pDiff = getPlayerProgress(next, b) - getPlayerProgress(next, a);
+    if (pDiff !== 0) return pDiff;
+    return (next.capturesCount[b] || 0) - (next.capturesCount[a] || 0);
+  });
+  for (const rem of unfinished) {
+    next.rankings.push(rem);
+  }
+  next.phase = 'finished';
+  next.turnPhase = 'roll';
+  next.dice = null;
+  next.pendingChoice = null;
+  const winnerColor = next.rankings[0];
+  next.telemetry.stakes = getRollStakes(next, winnerColor);
+  const winner = COLOR_META[winnerColor].name;
+  const partner = TEAM_PARTNER[winnerColor];
+  const partnerName = partner ? COLOR_META[partner].name : '';
+  const topScore = teamMode ? getTeamScore(winnerColor) : next.telemetry.score[winnerColor] || 0;
+  const event = {
+    type: 'match_finished',
+    color: winnerColor,
+    rankings: next.rankings,
+    teamWon: teamMode,
+    rushExpired: true,
+    message: teamMode
+      ? `Time up! ${winner} & ${partnerName} win Rush (${topScore} pts).`
+      : `Time up! ${winner} wins Rush with ${topScore} pts.`,
+  };
+  next.lastEvent = event;
+  next.seq += 1;
+  return { state: next, error: null, event };
+}
+
 /**
  * Computes the exact probability that at least one active opponent can capture
  * `color`'s token at `gIdx` on their next single roll (without peeking at hidden bags).
@@ -1298,7 +1397,7 @@ function getExactCaptureProbability(state, color, gIdx, myCountAtSquare = 1) {
       if (oPos < 0 || oPos >= HOME_COL_START) continue;
       const oIdx = getGlobalTrackIndex(other, oPos);
       const dist = (gIdx - oIdx + 52) % 52;
-      if (dist >= 1 && dist <= 6 && oPos + dist < HOME_COL_START) {
+      if (dist >= 1 && dist <= 6 && canOpponentReachStep(state, other, oPos, dist)) {
         hitFaces.add(dist);
       }
     }
@@ -1342,6 +1441,7 @@ function cloneForSim(state) {
     turnPhase: state.turnPhase,
     dice: state.dice,
     consecutiveSixes: state.consecutiveSixes || 0,
+    capturesCount: state.capturesCount ? { ...state.capturesCount } : createEmptyZeroMap(),
     charge: state.charge ? { ...state.charge } : createEmptyZeroMap(),
     tokens: {
       ruby: state.tokens.ruby.slice(),
@@ -1358,6 +1458,7 @@ function applyMoveFast(state, color, move) {
   next.tokens[color][move.tokenIndex] = move.toPos;
 
   if (move.captures.length > 0) {
+    next.capturesCount[color] = (next.capturesCount[color] || 0) + move.captures.length;
     for (const hit of move.captures) {
       next.tokens[hit.color][hit.tokenIndex] = -1;
       if (next.rules?.chargeEnabled) {
@@ -1378,12 +1479,11 @@ function applyMoveFast(state, color, move) {
 
   const unfinished = next.turnOrder.filter((c) => !next.rankings.includes(c));
   const partner = TEAM_PARTNER[color];
+  const quickWon = Boolean(next.rules?.firstWinnerEnds) && next.rankings.length >= 1;
   const teamWon =
     Boolean(next.rules?.teamMode) &&
-    playerDone &&
     Boolean(partner) &&
-    next.rankings.includes(partner);
-  const quickWon = Boolean(next.rules?.firstWinnerEnds) && next.rankings.length >= 1;
+    ((playerDone && next.rankings.includes(partner)) || quickWon);
   if (quickWon || teamWon || unfinished.length <= 1) {
     next.phase = 'finished';
     next.dice = null;
@@ -1545,7 +1645,7 @@ function evaluateColorEquity(state, color, w) {
         if (oPos < 0 || oPos >= HOME_COL_START) continue;
         const oIdx = getGlobalTrackIndex(other, oPos);
         const dist = (gIdx - oIdx + 52) % 52;
-        if (dist >= 1 && dist <= 12 && oPos + dist < HOME_COL_START) {
+        if (dist >= 1 && dist <= 12 && (oPos + dist < HOME_COL_START || (Boolean(state.rules?.captureToHome) && !isHomeUnlocked(state, other) && oPos + dist !== HOME_COL_START))) {
           enemyNear = true;
           break;
         }
@@ -1569,7 +1669,8 @@ function evaluateColorEquity(state, color, w) {
     }
 
     // Reward stalking unshielded enemies 1..6 steps ahead (much stronger from safe squares).
-    const ambushWeight = isSafe || isShielded ? w.safeAmbush : w.riskAmbush;
+    const needCaptureUnlock = Boolean(state.rules?.captureToHome) && !isHomeUnlocked(state, color);
+    const ambushWeight = (isSafe || isShielded ? w.safeAmbush : w.riskAmbush) + (needCaptureUnlock ? 0.25 : 0);
     if (ambushWeight > 0) {
       let ambushEV = 0;
       for (let d = 1; d <= 6; d += 1) {
@@ -1579,6 +1680,10 @@ function evaluateColorEquity(state, color, w) {
       }
       value += ambushEV * ambushWeight;
     }
+  }
+
+  if (state.rules?.captureToHome && !isHomeUnlocked(state, color)) {
+    value -= 12;
   }
 
   // Gentle spread bonus keeps multiple playable tokens out without feeding thin captures.

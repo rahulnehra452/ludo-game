@@ -187,7 +187,7 @@ export function createSoundEngine() {
       }
     },
 
-    playDiceLand(value) {
+    playDiceLand(value, { suppressSixChime = false } = {}) {
       if (isEffectivelyMuted()) return;
       const played = playClip('diceThrow1', {
         volume: 0.78,
@@ -196,7 +196,7 @@ export function createSoundEngine() {
       if (!played) {
         tone(340, 0, 0.08, 'triangle', 0.075, 165);
       }
-      if (value === 6) {
+      if (value === 6 && !suppressSixChime) {
         const chime = playClip('sixChime', { volume: 0.55, delay: 0.07 });
         if (!chime) {
           tone(587.33, 0.06, 0.12, 'triangle', 0.07);

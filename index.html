@@ -79,6 +79,7 @@
             type="button"
             class="tool-btn"
             id="btn-rules"
+            aria-label="How to play and rules"
             aria-haspopup="dialog"
             aria-controls="rules-dialog"
           >
@@ -90,6 +91,7 @@
             type="button"
             class="tool-btn"
             id="btn-settings"
+            aria-label="Settings"
             aria-haspopup="dialog"
             aria-controls="settings-dialog"
           >
@@ -104,6 +106,7 @@
             aria-label="Re-sync game state with host"
             hidden
           >
+            <span class="btn-icon" aria-hidden="true" id="resync-icon"></span>
             <span class="tool-label">Sync</span>
           </button>
 
@@ -155,6 +158,9 @@
           <section class="rail-card" id="loading-panel">
             <h2 class="panel-heading">Preparing table</h2>
             <p class="panel-note">Checking whether Ludo Game is running inside a Free4Talk room.</p>
+            <button type="button" class="secondary-btn" id="btn-play-local-now">
+              Play Offline Now
+            </button>
           </section>
 
           <!-- Active match turn & dice card -->
@@ -162,8 +168,12 @@
             <div class="turn-header">
               <span class="seat-emblem" id="turn-emblem" aria-hidden="true"></span>
               <div class="turn-heading-wrap">
-                <h2 class="turn-player" id="turn-player">Ruby</h2>
+                <h2 class="turn-player" id="turn-player">Red</h2>
                 <p class="turn-meta" id="turn-meta">Ready to roll</p>
+              </div>
+              <div class="rush-clock" id="rush-clock" hidden>
+                <span class="rush-clock-label">Rush</span>
+                <span class="rush-clock-val" id="rush-clock-val">05:00</span>
               </div>
             </div>
 
@@ -237,103 +247,127 @@
           </section>
 
           <!-- Lobby setup card -->
-          <section class="rail-card" id="lobby-panel" hidden>
+          <section class="rail-card lobby-card" id="lobby-panel" hidden>
             <div class="lobby-top">
-              <h2 class="panel-heading">Table setup</h2>
-              <p class="panel-note" id="lobby-note"></p>
+              <div class="lobby-head-row">
+                <h2 class="panel-heading">Match Setup</h2>
+                <button type="button" class="chip-action-btn" id="btn-seat-room" hidden>
+                  Seat Guests
+                </button>
+              </div>
+              <p class="panel-note" id="lobby-note" hidden></p>
             </div>
 
-            <div class="setup-group" id="player-count-group" hidden>
-              <span class="setup-group-label">Players</span>
-              <div class="preset-row" id="player-count-row" role="group" aria-label="Number of players">
-                <button type="button" class="preset-btn" data-players="2" aria-pressed="true">2 Players</button>
-                <button type="button" class="preset-btn" data-players="3" aria-pressed="false">3 Players</button>
-                <button type="button" class="preset-btn" data-players="4" aria-pressed="false">4 Players</button>
+            <div class="quick-controls-grid">
+              <div class="setup-group" id="player-count-group" hidden>
+                <span class="setup-group-label">Players</span>
+                <div class="preset-row segmented-row" id="player-count-row" role="group" aria-label="Number of players">
+                  <button type="button" class="preset-btn" data-players="2" aria-pressed="true">2P</button>
+                  <button type="button" class="preset-btn" data-players="3" aria-pressed="false">3P</button>
+                  <button type="button" class="preset-btn" data-players="4" aria-pressed="false">4P</button>
+                </div>
+              </div>
+
+              <div class="setup-group" id="local-presets" hidden>
+                <span class="setup-group-label">Mode</span>
+                <div class="preset-row preset-row--two segmented-row" id="local-mode-row" role="group" aria-label="Local opponent type">
+                  <button type="button" class="preset-btn" data-local-mode="bots" aria-pressed="true">Vs Bots</button>
+                  <button type="button" class="preset-btn" data-local-mode="pass" aria-pressed="false">Pass &amp; Play</button>
+                </div>
               </div>
             </div>
 
-            <div class="setup-group" id="local-presets" hidden>
-              <span class="setup-group-label">Local opponents</span>
-              <div class="preset-row preset-row--two" id="local-mode-row" role="group" aria-label="Local opponent type">
-                <button type="button" class="preset-btn" data-local-mode="bots" aria-pressed="true">Vs Bots</button>
-                <button type="button" class="preset-btn" data-local-mode="pass" aria-pressed="false">Pass &amp; Play</button>
+            <div class="setup-group" id="format-presets-group">
+              <span class="setup-group-label">Ruleset</span>
+              <div class="preset-row preset-row--four segmented-row" id="format-preset-row" role="group" aria-label="Match format">
+                <button type="button" class="preset-btn" data-format="classic" aria-pressed="true">Classic</button>
+                <button type="button" class="preset-btn" data-format="open" aria-pressed="false">Fast Start</button>
+                <button type="button" class="preset-btn" data-format="sprint" aria-pressed="false">Sprint</button>
+                <button type="button" class="preset-btn" data-format="rush" aria-pressed="false">5m Rush</button>
               </div>
             </div>
 
-            <div class="seats-setup-list" id="lobby-seats"></div>
+            <div class="setup-group">
+              <span class="setup-group-label">Seats</span>
+              <div class="seats-setup-list" id="lobby-seats"></div>
+            </div>
 
-            <fieldset class="rules-fieldset" id="rules-fieldset">
-              <legend class="fieldset-legend">Game &amp; house rules</legend>
-              <label class="select-row" for="opt-dice-mode">
-                <span>Dice mode</span>
-                <select id="opt-dice-mode" name="dice-mode" class="rule-select">
-                  <option value="bag" selected>Smooth Bag (Fair)</option>
-                  <option value="fair">Classic Fair</option>
-                  <option value="director">Party Director</option>
-                </select>
-              </label>
-              <label class="select-row" for="opt-match-format">
-                <span>Format</span>
-                <select id="opt-match-format" name="match-format" class="rule-select">
-                  <option value="classic" selected>Classic (4 tokens)</option>
-                  <option value="open">Open Start (1 out)</option>
-                  <option value="sprint">Sprint (2 tokens)</option>
-                </select>
-              </label>
-              <label class="toggle-row" for="opt-triple-six">
-                <input type="checkbox" id="opt-triple-six" checked />
-                <span>Three 6s forfeit the turn</span>
-              </label>
-              <label class="toggle-row" for="opt-auto-move">
-                <input type="checkbox" id="opt-auto-move" checked />
-                <span>Auto-move single legal token</span>
-              </label>
-              <label class="toggle-row" for="opt-capture-bonus">
-                <input type="checkbox" id="opt-capture-bonus" checked />
-                <span>Bonus roll on capture</span>
-              </label>
-              <label class="toggle-row" for="opt-finish-bonus">
-                <input type="checkbox" id="opt-finish-bonus" checked />
-                <span>Bonus roll on token home</span>
-              </label>
-              <label class="toggle-row" for="opt-team-mode">
-                <input type="checkbox" id="opt-team-mode" />
-                <span>Team 2v2 (Red+Yellow vs Green+Blue)</span>
-              </label>
-              <label class="toggle-row" for="opt-first-winner">
-                <input type="checkbox" id="opt-first-winner" />
-                <span>Quick win (1st place ends match)</span>
-              </label>
-              <label class="toggle-row" for="opt-charge">
-                <input type="checkbox" id="opt-charge" />
-                <span>Focus Charge (roll 2, pick 1)</span>
-              </label>
-              <label class="toggle-row" for="opt-blockade">
-                <input type="checkbox" id="opt-blockade" />
-                <span>Pair Shield (2 matching block)</span>
-              </label>
-              <label class="toggle-row" for="opt-seats-locked" id="row-seats-locked" hidden>
-                <input type="checkbox" id="opt-seats-locked" />
-                <span>Lock lobby seats</span>
-              </label>
-              <label class="select-row" for="opt-turn-timer">
-                <span>Turn timer</span>
-                <select id="opt-turn-timer" name="turn-timer" class="rule-select">
-                  <option value="0">Off</option>
-                  <option value="15">15 seconds</option>
-                  <option value="20" selected>20 seconds</option>
-                  <option value="30">30 seconds</option>
-                </select>
-              </label>
-            </fieldset>
+            <details class="rules-accordion" id="rules-accordion">
+              <summary class="rules-accordion-summary">
+                <span>House rules &amp; options</span>
+                <span class="rules-summary-pill" id="rules-summary-pill">Smooth Bag · 20s</span>
+              </summary>
+              <fieldset class="rules-fieldset" id="rules-fieldset">
+                <legend class="sr-only">Game &amp; house rules</legend>
+                <label class="select-row" for="opt-dice-mode">
+                  <span>Dice mode</span>
+                  <select id="opt-dice-mode" name="dice-mode" class="rule-select">
+                    <option value="bag" selected>Smooth Bag (Fair)</option>
+                    <option value="fair">Classic Fair</option>
+                    <option value="director">Party Director</option>
+                  </select>
+                </label>
+                <label class="toggle-row" for="opt-capture-to-home">
+                  <input type="checkbox" id="opt-capture-to-home" />
+                  <span>Kill to unlock home (1 capture)</span>
+                </label>
+                <label class="toggle-row" for="opt-triple-six">
+                  <input type="checkbox" id="opt-triple-six" checked />
+                  <span>Three 6s forfeit the turn</span>
+                </label>
+                <label class="toggle-row" for="opt-auto-move">
+                  <input type="checkbox" id="opt-auto-move" checked />
+                  <span>Auto-move single legal token</span>
+                </label>
+                <label class="toggle-row" for="opt-capture-bonus">
+                  <input type="checkbox" id="opt-capture-bonus" checked />
+                  <span>Bonus roll on capture</span>
+                </label>
+                <label class="toggle-row" for="opt-finish-bonus">
+                  <input type="checkbox" id="opt-finish-bonus" checked />
+                  <span>Bonus roll on token home</span>
+                </label>
+                <label class="toggle-row" for="opt-team-mode">
+                  <input type="checkbox" id="opt-team-mode" />
+                  <span>Team 2v2 (Red+Yellow vs Green+Blue)</span>
+                </label>
+                <label class="toggle-row" for="opt-first-winner">
+                  <input type="checkbox" id="opt-first-winner" />
+                  <span>Quick win (1st place ends match)</span>
+                </label>
+                <label class="toggle-row" for="opt-charge">
+                  <input type="checkbox" id="opt-charge" />
+                  <span>Focus Charge (roll 2, pick 1)</span>
+                </label>
+                <label class="toggle-row" for="opt-blockade">
+                  <input type="checkbox" id="opt-blockade" />
+                  <span>Pair Shield (2 matching block)</span>
+                </label>
+                <label class="toggle-row" for="opt-seats-locked" id="row-seats-locked" hidden>
+                  <input type="checkbox" id="opt-seats-locked" />
+                  <span>Lock lobby seats</span>
+                </label>
+                <label class="select-row" for="opt-turn-timer">
+                  <span>Turn timer</span>
+                  <select id="opt-turn-timer" name="turn-timer" class="rule-select">
+                    <option value="0">Off</option>
+                    <option value="15">15 seconds</option>
+                    <option value="20" selected>20 seconds</option>
+                    <option value="30">30 seconds</option>
+                  </select>
+                </label>
+              </fieldset>
+            </details>
 
             <p class="form-error" id="lobby-error" role="alert" hidden></p>
 
-            <p class="panel-note" id="lobby-stats" hidden></p>
+            <p class="panel-note lobby-stats-note" id="lobby-stats" hidden></p>
 
-            <button type="button" class="primary-btn" id="btn-start">
-              Start Match
-            </button>
+            <div class="lobby-footer">
+              <button type="button" class="primary-btn start-cta-btn" id="btn-start">
+                Start Match
+              </button>
+            </div>
           </section>
 
           <!-- Live 4-seat scoreboard during play & finished state -->
@@ -343,16 +377,30 @@
           </section>
 
           <!-- Room roster info for Free4Talk -->
-          <section class="rail-card" id="room-roster-panel" hidden>
-            <h2 class="panel-heading">In this app</h2>
-            <p class="panel-note" id="room-roster-note"></p>
-            <ul class="roster-list" id="room-roster-list"></ul>
+          <section class="rail-card rail-card--compact" id="room-roster-panel" hidden>
+            <details class="rail-details" id="roster-accordion">
+              <summary class="rail-details-summary">
+                <span class="panel-heading">In this room</span>
+                <span class="rail-count-pill" id="room-roster-count">0</span>
+              </summary>
+              <div class="rail-details-body">
+                <p class="panel-note" id="room-roster-note"></p>
+                <ul class="roster-list" id="room-roster-list"></ul>
+              </div>
+            </details>
           </section>
 
           <!-- Match event log (last real events only) -->
-          <section class="rail-card log-card" id="log-panel" hidden>
-            <h2 class="panel-heading">Recent moves</h2>
-            <ol class="move-log" id="move-log"></ol>
+          <section class="rail-card log-card rail-card--compact" id="log-panel" hidden>
+            <details class="rail-details" id="log-accordion">
+              <summary class="rail-details-summary">
+                <span class="panel-heading">Move history</span>
+                <span class="rail-count-pill" id="move-log-count">0</span>
+              </summary>
+              <div class="rail-details-body">
+                <ol class="move-log" id="move-log"></ol>
+              </div>
+            </details>
           </section>
         </aside>
       </main>
@@ -401,7 +449,8 @@
           <li><strong>Smooth Bag</strong> (default): each player draws from a shuffled 12-tile bag (two of each face 1 to 6), refilled with 1 to 6 when 3 remain. Exact fair odds over time with far fewer long yard droughts.</li>
           <li><strong>Classic Fair</strong>: independent random 1d6 every roll.</li>
           <li><strong>Party Director</strong>: cycles Build, Peak, and Cooldown phases to break flat lulls and prevent long yard lockouts while keeping every face rollable.</li>
-          <li><strong>Open Start</strong> starts 1 token in play; <strong>Sprint</strong> races 2 tokens per player.</li>
+          <li><strong>Fast Start</strong> starts 1 token in play; <strong>Sprint</strong> races 2 tokens per player; <strong>5m Rush</strong> starts 1 token out and awards points (+1 step, +15 capture, +25 home, +50 finish all) until the 5-minute clock ends.</li>
+          <li><strong>Kill to unlock home</strong>: you must capture at least 1 opponent token before entering your colored home lane.</li>
           <li><strong>Focus Charge</strong>: missed turns or getting captured grant +1 Charge (up to 3). Spend 3 before rolling to roll two dice and pick one.</li>
           <li><strong>Pair Shield</strong>: two matching tokens on a non-safe track square form a shield opponents cannot capture or land on.</li>
           <li><strong>Team 2v2</strong>: opposite corners (Red &amp; Yellow vs Green &amp; Blue) share safe passes and win together when both finish.</li>

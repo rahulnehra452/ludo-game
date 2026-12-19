@@ -8,6 +8,8 @@ import {
   createLobbyState,
   startGame,
   resetToLobby,
+  finishRushMatch,
+  isHomeUnlocked,
   isPlayerFinished,
   getLegalMoves,
   getGlobalTrackIndex,
@@ -765,6 +767,90 @@ function testRegressionFixes() {
     assert.equal(qWin.state.phase, 'finished');
     assert.equal(qWin.state.rankings[0], 'ruby');
     assert.equal(qWin.state.rankings.length, 4);
+  }
+  // 6. Rush mode scoring, completion bonus, and clock-expiry ranking.
+  {
+    let r = createLobbyState('p1');
+    r.rules.matchFormat = 'rush';
+    r = startGame(r).state;
+    assert.equal(r.tokens.ruby[0], 0);
+    assert.equal(r.telemetry.score.ruby, 1);
+
+    // Ruby steps 4 -> score 5.
+    r = applyMove(applyRoll(r, 4).state, 0).state;
+    assert.equal(r.telemetry.score.ruby, 5);
+
+    // Saffron captures Ruby (+15 + steps) -> Saffron leads on points.
+    r.tokens.saffron = [28, -1, -1, -1]; // global 2 -> +2 hits global 4 (Ruby at pos 4)
+    r.currentColor = 'saffron';
+    r.turnPhase = 'roll';
+    r = applyMove(applyRoll(r, 2).state, 0).state;
+    assert.ok(r.telemetry.score.saffron >= 18);
+
+    const ended = finishRushMatch(r);
+    assert.equal(ended.error, null);
+    assert.equal(ended.state.phase, 'finished');
+    assert.equal(ended.state.rankings[0], 'saffron');
+    assert.equal(ended.event.rushExpired, true);
+  }
+
+  // 7. Kill-to-unlock-home blocks home lane until 1 capture and orbits cleanly around outer track.
+  {
+    let k = createLobbyState('p1');
+    k.rules.captureToHome = true;
+    k = startGame(k).state;
+    assert.equal(isHomeUnlocked(k, 'ruby'), false);
+    k.tokens.ruby = [50, -1, -1, -1];
+    k.currentColor = 'ruby';
+
+    // Rolling 1 from pos 50 cannot enter home column (51) while locked.
+    assert.equal(getLegalMoves(k, 'ruby', 1).length, 0);
+
+    // Rolling 2 from pos 50 orbits past [0, 6] to pos 0 ([1, 6]).
+    const legalWrap = getLegalMoves(k, 'ruby', 2);
+    assert.equal(legalWrap.length, 1);
+    assert.equal(legalWrap[0].toPos, 0);
+    const wrapPath = getMovePathCoords('ruby', 0, 50, 0);
+    assert.deepEqual(wrapPath, [[0.5, 6.5], [1.5, 6.5]]);
+
+    // Score a capture -> unlocks home column immediately.
+    k.tokens.ruby = [4, -1, -1, -1];
+    k.tokens.saffron = [32, -1, -1, -1]; // (26+32)%52 = 6 -> Ruby +2 captures Saffron
+    k = applyMove(applyRoll(k, 2).state, 0).state;
+    assert.equal(isHomeUnlocked(k, 'ruby'), true);
+
+    k.tokens.ruby = [50, -1, -1, -1];
+    k.turnPhase = 'roll';
+    const homeMoves = getLegalMoves(k, 'ruby', 1);
+    assert.equal(homeMoves.length, 1);
+    assert.equal(homeMoves[0].toPos, HOME_COL_START);
+  }
+
+  // 8. Wrap-around threats in captureToHome mode & Team 2v2 + firstWinnerEnds interaction.
+  {
+    let w = createLobbyState('p1');
+    w.rules.captureToHome = true;
+    w = startGame(w).state;
+    // Ruby at pos 2 (global 2) is 4 steps ahead of Saffron at pos 50 (global (26+50)%52 = 24? Wait: global 50 is 24).
+    // Place Ruby at pos 2 (global 2) and Saffron at pos 50 (global 24 -> no, Saffron pos 50 is global (26+50)%52 = 24; global 0 is Saffron pos 26).
+    // Put Saffron at pos 50 -> global 24; Ruby at global 28 (Ruby pos 28) is 4 steps ahead of Saffron pos 50!
+    // Saffron at pos 50 + 4 -> wraps past 50 to Saffron pos 2 (global 28) and captures Ruby!
+    w.tokens.ruby = [28, -1, -1, -1];
+    w.tokens.saffron = [50, -1, -1, -1];
+    const stakes = getRollStakes(w, 'ruby');
+    assert.equal(stakes.preyTokens.length, 1, 'Wrap-around capture threat must be detected when captureToHome is locked');
+    assert.equal(stakes.preyTokens[0].nearestDie, 4);
+
+    let t = createLobbyState('p1');
+    for (const c of COLORS) t.seats[c].type = 'bot';
+    t.rules.teamMode = true;
+    t.rules.firstWinnerEnds = true;
+    t = startGame(t).state;
+    t.tokens.ruby = [FINISH_POS, FINISH_POS, FINISH_POS, 55];
+    const win = applyMove(applyRoll(t, 1).state, 3);
+    assert.equal(win.state.phase, 'finished');
+    assert.equal(win.event.teamWon, true, 'Quick win in Team 2v2 must credit the team');
+    assert.deepEqual(win.state.rankings.slice(0, 2), ['ruby', 'saffron']);
   }
 }
 
