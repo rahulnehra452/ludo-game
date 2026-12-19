@@ -193,12 +193,12 @@ input:disabled {
 }
 
 .app-shell {
-  max-width: 1220px;
+  max-width: 1340px;
   margin: 0 auto;
-  padding: clamp(6px, 1.2vw, 14px);
+  padding: clamp(4px, 0.8vw, 10px) clamp(8px, 1.2vw, 14px);
   display: flex;
   flex-direction: column;
-  gap: clamp(6px, 1vw, 12px);
+  gap: 8px;
   height: 100dvh;
   overflow: hidden;
 }
@@ -208,9 +208,9 @@ input:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
-  padding-bottom: 6px;
+  padding-bottom: 5px;
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
@@ -218,25 +218,29 @@ input:disabled {
 .brand-group {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
 .brand-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 9px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
   flex-shrink: 0;
 }
 
 .brand-text {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
   min-width: 0;
 }
 
 .app-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: var(--text-title);
+  font-size: clamp(1rem, 1.5vw, 1.2rem);
   font-weight: 700;
   line-height: 1.1;
   letter-spacing: -0.01em;
@@ -246,19 +250,19 @@ input:disabled {
 .brand-title-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
 .mode-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  padding: 1px 6px;
   border-radius: 999px;
   border: 1px solid var(--border-strong);
   background: var(--bg-sunken);
   color: var(--ink-primary);
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   font-weight: 700;
   letter-spacing: 0.01em;
   white-space: nowrap;
@@ -271,27 +275,29 @@ input:disabled {
 }
 
 .conn-status {
-  margin: 2px 0 0;
-  font-size: var(--text-small);
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.2;
   color: var(--ink-secondary);
+  white-space: nowrap;
 }
 
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   flex-wrap: wrap;
 }
 
 .sound-control {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .volume-slider {
-  width: 68px;
-  height: 24px;
+  width: 54px;
+  height: 18px;
   accent-color: var(--accent-solid);
 }
 
@@ -316,17 +322,18 @@ input:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 38px;
-  min-width: 38px;
-  padding: 0 11px;
-  border-radius: var(--radius-btn);
+  gap: 4px;
+  min-height: 29px;
+  min-width: 29px;
+  padding: 0 8px;
+  border-radius: 7px;
   border: 1px solid var(--border-strong);
   background: var(--bg-panel);
   color: var(--ink-primary);
   font-family: var(--font-ui);
-  font-size: var(--text-small);
+  font-size: 0.74rem;
   font-weight: 600;
+  line-height: 1;
   transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
 }
 
@@ -341,14 +348,14 @@ input:disabled {
 
 .btn-icon {
   display: inline-flex;
-  width: 18px;
-  height: 18px;
+  width: 14px;
+  height: 14px;
   flex-shrink: 0;
 }
 
 .btn-icon svg {
-  width: 18px;
-  height: 18px;
+  width: 14px;
+  height: 14px;
 }
 
 /* Notice banner (host departure / connection info / errors) */
@@ -463,9 +470,9 @@ input:disabled {
 /* Main Desktop Layout: Static Adaptive Board + Scrollable Control Rail */
 .app-main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(320px, 384px);
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 372px);
   grid-template-rows: minmax(0, 1fr);
-  gap: clamp(10px, 1.8vw, 20px);
+  gap: clamp(8px, 1.4vw, 16px);
   align-items: stretch;
   flex: 1;
   min-height: 0;
@@ -2578,21 +2585,23 @@ body.is-minimized .app-shell {
   }
 
   .app-shell {
-    padding: 10px;
-    gap: 10px;
+    padding: 8px;
+    gap: 8px;
   }
 
   .app-header {
-    gap: 8px;
-    padding-bottom: 8px;
+    gap: 6px;
+    padding-bottom: 5px;
   }
 
   .tool-btn {
-    padding: 0 10px;
+    min-height: 28px;
+    min-width: 28px;
+    padding: 0 7px;
   }
 
   .tool-label {
-    font-size: 0.78rem;
+    font-size: 0.72rem;
   }
 
   .board-fit {
