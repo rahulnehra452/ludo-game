@@ -34,10 +34,10 @@ import {
   getTotalRollHistogram,
   computeMatchAwards,
   activeSeatColors,
-} from './ludo-engine.js?v=20261219h';
-import { createBoardRenderer } from './ui-board.js?v=20261219h';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261219h';
-import { createSoundEngine } from './sound.js?v=20261219h';
+} from './ludo-engine.js?v=20261219i';
+import { createBoardRenderer } from './ui-board.js?v=20261219i';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261219i';
+import { createSoundEngine } from './sound.js?v=20261219i';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -193,6 +193,7 @@ const dom = {
   rulesAccordion: document.getElementById('rules-accordion'),
   rulesSummaryPill: document.getElementById('rules-summary-pill'),
   rulesFieldset: document.getElementById('rules-fieldset'),
+  btnPartyMix: document.getElementById('btn-party-mix'),
   optDiceMode: document.getElementById('opt-dice-mode'),
   optCaptureToHome: document.getElementById('opt-capture-to-home'),
   optTripleSix: document.getElementById('opt-triple-six'),
@@ -203,6 +204,9 @@ const dom = {
   optFirstWinner: document.getElementById('opt-first-winner'),
   optCharge: document.getElementById('opt-charge'),
   optBlockade: document.getElementById('opt-blockade'),
+  optBounty: document.getElementById('opt-bounty'),
+  optMysteryTiles: document.getElementById('opt-mystery-tiles'),
+  optGreedPenalty: document.getElementById('opt-greed-penalty'),
   rowSeatsLocked: document.getElementById('row-seats-locked'),
   optSeatsLocked: document.getElementById('opt-seats-locked'),
   rowEnableBots: document.getElementById('row-enable-bots'),
@@ -361,6 +365,9 @@ function loadSavedRules() {
     firstWinnerEnds: Boolean(saved.firstWinnerEnds),
     chargeEnabled: Boolean(saved.chargeEnabled),
     blockadeEnabled: Boolean(saved.blockadeEnabled),
+    bountyEnabled: Boolean(saved.bountyEnabled),
+    mysteryTilesEnabled: Boolean(saved.mysteryTilesEnabled),
+    greedPenaltyEnabled: Boolean(saved.greedPenaltyEnabled),
     turnTimerSec: [0, 10, 15, 20, 30].includes(Number(saved.turnTimerSec)) ? Number(saved.turnTimerSec) : DEFAULT_RULES.turnTimerSec,
     seatsLocked: false,
     allowBots: false,
@@ -699,8 +706,19 @@ function updateRushClockDisplay() {
   const mins = Math.floor(remainSec / 60);
   const secs = remainSec % 60;
   dom.rushClock.hidden = false;
-  dom.rushClockVal.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-  dom.rushClock.classList.toggle('is-urgent', remainSec <= 30);
+  dom.rushClockVal.textContent = app.state.rushDoublePoints
+    ? `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')} 2x`
+    : `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  dom.rushClock.classList.toggle('is-urgent', remainSec <= 60);
+
+  if (remainSec <= 60 && remainMs > 0 && isAuthority() && !app.state.rushDoublePoints) {
+    app.state.rushDoublePoints = true;
+    app.state.seq += 1;
+    board.showCallout('Final minute! 2x points', 'six');
+    pushLog('Final minute started: all Rush points are doubled!');
+    announce('Final minute started: double points.');
+    broadcastState();
+  }
 
   if (remainMs <= 0 && isAuthority() && !app.rollingAnim && !board.isAnimating()) {
     clearTimers();
@@ -1652,8 +1670,23 @@ function showIncomingReaction(color, reactionId) {
 
 function showEventCallout(ev) {
   if (!ev) return;
+  if (ev.mystery) {
+    const tone = ev.mystery.kind === 'slip' ? 'miss' : ev.mystery.kind === 'swap' ? 'capture' : ev.mystery.kind === 'shield' ? 'safe' : 'six';
+    const labelMap = {
+      turbo: 'Mystery Turbo +3!',
+      slip: 'Mystery Slip -2!',
+      jailbreak: 'Mystery Jailbreak!',
+      bonus_roll: 'Mystery Bonus Roll!',
+      shield: 'Mystery Shield!',
+      swap: 'Mystery Swap!',
+    };
+    board.showCallout(labelMap[ev.mystery.kind] || 'Mystery twist!', tone);
+    return;
+  }
   if (ev.type === 'capture') {
-    if (ev.isRevenge) {
+    if (ev.bountyClaimed) {
+      board.showCallout(ev.bountyJailbreakToken !== -1 ? 'Bounty! Jailbreak!' : 'Bounty claimed!', 'capture');
+    } else if (ev.isRevenge) {
       board.showCallout('Revenge! Bonus roll', 'capture');
     } else if ((ev.captureStreak || 0) >= 2) {
       board.showCallout(`${ev.captureStreak}x Streak! Bonus roll`, 'capture');
@@ -1665,7 +1698,7 @@ function showEventCallout(ev) {
   } else if (ev.type === 'safe') {
     board.showCallout('Safe star', 'safe');
   } else if (ev.type === 'triple_six') {
-    board.showCallout('Three 6s, pass', 'miss');
+    board.showCallout(ev.greedSlip ? 'Greed penalty! -6' : 'Three 6s, pass', 'miss');
   } else if (ev.type === 'no_moves') {
     board.showCallout(ev.nearMiss ? 'Missed by 1!' : 'No legal moves', 'miss');
   } else if (ev.type === 'enter') {
@@ -1889,7 +1922,7 @@ async function executeSelectDie(optionIndex) {
   sound.playDiceLand(rolledValue, { suppressSixChime: outcomeType === 'triple_six' });
   if (outcomeType === 'triple_six') {
     sound.playForfeit();
-    board.showCallout('Three 6s, pass', 'miss');
+    board.showCallout(res.event?.greedSlip ? 'Greed penalty! -6' : 'Three 6s, pass', 'miss');
   } else if (outcomeType === 'no_moves') {
     if (nearMiss) {
       sound.playNearMiss();
@@ -2191,6 +2224,9 @@ function updateRulesSummaryPill() {
   if (r.firstWinnerEnds) extras += 1;
   if (r.chargeEnabled) extras += 1;
   if (r.blockadeEnabled) extras += 1;
+  if (r.bountyEnabled) extras += 1;
+  if (r.mysteryTilesEnabled) extras += 1;
+  if (r.greedPenaltyEnabled) extras += 1;
   dom.rulesSummaryPill.textContent = extras > 0 ? `${dm} · ${timer} · +${extras}` : `${dm} · ${timer}`;
 }
 
@@ -2265,6 +2301,20 @@ function renderLobbyPanel() {
   dom.optFirstWinner.checked = Boolean(app.state.rules.firstWinnerEnds);
   dom.optCharge.checked = Boolean(app.state.rules.chargeEnabled);
   dom.optBlockade.checked = Boolean(app.state.rules.blockadeEnabled);
+  if (dom.optBounty) dom.optBounty.checked = Boolean(app.state.rules.bountyEnabled);
+  if (dom.optMysteryTiles) dom.optMysteryTiles.checked = Boolean(app.state.rules.mysteryTilesEnabled);
+  if (dom.optGreedPenalty) dom.optGreedPenalty.checked = Boolean(app.state.rules.greedPenaltyEnabled);
+  if (dom.btnPartyMix) {
+    const isPartyActive =
+      app.state.rules.diceMode === 'director' &&
+      app.state.rules.bountyEnabled &&
+      app.state.rules.mysteryTilesEnabled &&
+      app.state.rules.chargeEnabled &&
+      app.state.rules.greedPenaltyEnabled;
+    dom.btnPartyMix.textContent = isPartyActive ? 'Disable Party Chaos Mix' : 'Turn on Party Chaos Mix';
+    dom.btnPartyMix.classList.toggle('is-active', isPartyActive);
+    dom.btnPartyMix.setAttribute('aria-pressed', String(isPartyActive));
+  }
   const botsOn = isBotsEnabled();
   dom.rowSeatsLocked.hidden = app.mode !== 'f4t';
   dom.optSeatsLocked.checked = Boolean(app.state.rules.seatsLocked);
@@ -3670,6 +3720,64 @@ dom.optBlockade.addEventListener('change', () => {
   saveRulesToStorage();
   updateRulesSummaryPill();
   broadcastState();
+});
+
+dom.optBounty?.addEventListener('change', () => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  app.state.rules.bountyEnabled = dom.optBounty.checked;
+  app.state.seq += 1;
+  saveRulesToStorage();
+  updateRulesSummaryPill();
+  broadcastState();
+  renderAll();
+});
+
+dom.optMysteryTiles?.addEventListener('change', () => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  app.state.rules.mysteryTilesEnabled = dom.optMysteryTiles.checked;
+  app.state.seq += 1;
+  saveRulesToStorage();
+  updateRulesSummaryPill();
+  broadcastState();
+  renderAll();
+});
+
+dom.optGreedPenalty?.addEventListener('change', () => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  app.state.rules.greedPenaltyEnabled = dom.optGreedPenalty.checked;
+  app.state.seq += 1;
+  saveRulesToStorage();
+  updateRulesSummaryPill();
+  broadcastState();
+  renderAll();
+});
+
+dom.btnPartyMix?.addEventListener('click', () => {
+  if (!isAuthority() || app.state.phase !== 'lobby') return;
+  const currentlyOn =
+    app.state.rules.diceMode === 'director' &&
+    app.state.rules.bountyEnabled &&
+    app.state.rules.mysteryTilesEnabled &&
+    app.state.rules.chargeEnabled &&
+    app.state.rules.greedPenaltyEnabled;
+  if (currentlyOn) {
+    app.state.rules.diceMode = 'bag';
+    app.state.rules.bountyEnabled = false;
+    app.state.rules.mysteryTilesEnabled = false;
+    app.state.rules.chargeEnabled = false;
+    app.state.rules.greedPenaltyEnabled = false;
+  } else {
+    app.state.rules.diceMode = 'director';
+    app.state.rules.bountyEnabled = true;
+    app.state.rules.mysteryTilesEnabled = true;
+    app.state.rules.chargeEnabled = true;
+    app.state.rules.greedPenaltyEnabled = true;
+  }
+  app.state.seq += 1;
+  saveRulesToStorage();
+  updateRulesSummaryPill();
+  broadcastState();
+  renderAll();
 });
 
 dom.optSeatsLocked.addEventListener('change', () => {

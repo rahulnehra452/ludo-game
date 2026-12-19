@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <title>Ludo Game for Free4Talk</title>
-    <link rel="icon" type="image/png" href="./icon.png?v=20261219h" />
-    <link rel="stylesheet" href="./styles.css?v=20261219h" />
+    <link rel="icon" type="image/png" href="./icon.png?v=20261219i" />
+    <link rel="stylesheet" href="./styles.css?v=20261219i" />
   </head>
   <body>
     <a class="skip-link" href="#board-heading">Skip to board</a>
@@ -323,6 +323,9 @@
                 </summary>
                 <fieldset class="rules-fieldset" id="rules-fieldset">
                   <legend class="sr-only">Game &amp; house rules</legend>
+                  <button type="button" class="secondary-btn party-mix-btn" id="btn-party-mix">
+                    Turn on Party Chaos Mix
+                  </button>
                   <label class="select-row" for="opt-dice-mode">
                     <span>Dice mode</span>
                     <select id="opt-dice-mode" name="dice-mode" class="rule-select">
@@ -366,6 +369,18 @@
                   <label class="toggle-row" for="opt-blockade">
                     <input type="checkbox" id="opt-blockade" />
                     <span>Pair Shield (2 matching block)</span>
+                  </label>
+                  <label class="toggle-row" for="opt-bounty">
+                    <input type="checkbox" id="opt-bounty" />
+                    <span>Bounty target on leader (jailbreak bonus)</span>
+                  </label>
+                  <label class="toggle-row" for="opt-mystery-tiles">
+                    <input type="checkbox" id="opt-mystery-tiles" />
+                    <span>Mystery tiles (2 rotating surprise squares)</span>
+                  </label>
+                  <label class="toggle-row" for="opt-greed-penalty">
+                    <input type="checkbox" id="opt-greed-penalty" />
+                    <span>Greed penalty (3rd 6 drops back 6)</span>
                   </label>
                   <label class="toggle-row" for="opt-seats-locked" id="row-seats-locked" hidden>
                     <input type="checkbox" id="opt-seats-locked" />
@@ -563,6 +578,6 @@
 
     <div class="sr-only" id="live-announcer" aria-live="polite" aria-atomic="true"></div>
 
-    <script type="module" src="./js/app.js?v=20261219h"></script>
+    <script type="module" src="./js/app.js?v=20261219i"></script>
   </body>
 </html>

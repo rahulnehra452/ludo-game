@@ -581,7 +581,9 @@ input:disabled {
   }
 
   .hunter-ring,
-  .prey-ring {
+  .prey-ring,
+  .bounty-ring,
+  .mystery-tile-ring {
     transform-box: fill-box;
     transform-origin: center;
     animation: stakes-pulse 1.5s ease-in-out infinite;
@@ -1999,6 +2001,20 @@ details[open] > .rail-details-summary::after {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.party-mix-btn {
+  width: 100%;
+  min-height: 36px;
+  font-size: var(--text-small);
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+.party-mix-btn.is-active {
+  background: var(--sapphire-tint);
+  border-color: var(--sapphire-deep);
+  color: var(--sapphire-text);
 }
 
 .rules-fieldset {

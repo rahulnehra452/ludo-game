@@ -26,6 +26,8 @@ import {
   getBlockadedSquares,
   getTotalRollHistogram,
   computeMatchAwards,
+  computeBountyTarget,
+  isTokenShielded,
   HOME_COL_START,
 } from '../js/ludo-engine.js';
 
@@ -854,6 +856,150 @@ function testRegressionFixes() {
   }
 }
 
+function testPartyChaosSystem() {
+  // 1. Bounty target activates on runaway leader, grants free jailbreak + bonus roll + award.
+  {
+    let s = createLobbyState('p1');
+    s.rules.bountyEnabled = true;
+    s = startGame(s).state;
+    // Ruby leads by >= 28 steps with token 0 vulnerable at pos 30 (global 30).
+    s.tokens.ruby = [30, -1, -1, -1];
+    // Saffron trails at pos 2 (global (26+2)%52 = 28), needs 2 to capture Ruby.
+    s.tokens.saffron = [2, -1, -1, -1];
+    s.bountyTarget = computeBountyTarget(s);
+    assert.ok(s.bountyTarget, 'Runaway leader must get a Bounty target');
+    assert.equal(s.bountyTarget.color, 'ruby');
+    assert.equal(s.bountyTarget.tokenIndex, 0);
+    s.currentColor = 'saffron';
+    const rolled = applyRoll(s, 2).state;
+    const moved = applyMove(rolled, 0);
+    assert.equal(moved.event.bountyClaimed, true);
+    assert.equal(moved.event.bountyJailbreakToken, 1, 'Bounty capture must release 1 yard piece onto start');
+    assert.equal(moved.state.tokens.saffron[1], 0);
+    assert.equal(moved.state.telemetry.bountiesClaimed.saffron, 1);
+    const awards = computeMatchAwards(moved.state);
+    assert.ok(awards.some((a) => a.id === 'bounty'), 'Bounty Hunter award must be generated');
+  }
+
+  // 2. Mystery tiles spawn 2 non-safe squares and trigger deterministic twists (turbo, slip, shield, swap).
+  {
+    let s = createLobbyState('p1');
+    s.rules.mysteryTilesEnabled = true;
+    s = startGame(s, () => 0.25).state;
+    assert.equal(s.mysteryTiles.length, 2);
+    for (const t of s.mysteryTiles) {
+      assert.equal(SAFE_TRACK_INDICES.has(t.globalIdx), false, 'Mystery tiles must never sit on safe squares');
+    }
+
+    // Force tile 0 onto global 4, test Turbo (+3 steps).
+    s.mysteryTiles[0] = { globalIdx: 4, ttl: 20 };
+    s.tokens.ruby = [1, -1, -1, -1];
+    s.tokens.saffron = [40, -1, -1, -1];
+    const rTurbo = applyRoll(s, 3).state;
+    const mTurbo = applyMove(rTurbo, 0, () => 0.1); // kind='turbo'
+    assert.equal(mTurbo.event.mystery.kind, 'turbo');
+    assert.equal(mTurbo.state.tokens.ruby[0], 7);
+    assert.notEqual(mTurbo.state.mysteryTiles[0].globalIdx, 4, 'Triggered mystery tile must relocate');
+
+    // Test Shield protects from opponent capture until the shielded player's next turn starts.
+    let sShield = createLobbyState('p1');
+    sShield.rules.mysteryTilesEnabled = true;
+    sShield = startGame(sShield, () => 0.4).state;
+    sShield.mysteryTiles[0] = { globalIdx: 4, ttl: 20 };
+    sShield.tokens.ruby = [1, -1, -1, -1];
+    sShield.tokens.saffron = [28, -1, -1, -1]; // global 2 -> 2 away from global 4
+    const rSh = applyRoll(sShield, 3).state;
+    const mSh = applyMove(rSh, 0, () => 0.85); // kind='shield'
+    assert.equal(mSh.event.mystery.kind, 'shield');
+    assert.equal(isTokenShielded(mSh.state, 'ruby', 0), true);
+    const safMoves = getLegalMoves(mSh.state, 'saffron', 2);
+    assert.equal(safMoves[0].captures.length, 0, 'Shielded token must not be capturable');
+    // Shield stays active throughout Saffron's turn and expires once Ruby begins their next turn.
+    const safRoll = applyRoll(mSh.state, 1).state;
+    assert.equal(isTokenShielded(safRoll, 'ruby', 0), true, 'Shield must persist during opponent turn');
+    const safMoved = applyMove(safRoll, 0).state;
+    assert.equal(safMoved.currentColor, 'ruby');
+    const nextRuby = applyRoll(safMoved, 1).state;
+    assert.equal(isTokenShielded(nextRuby, 'ruby', 0), false);
+
+    // Test Swap swaps global track squares accurately.
+    let sSwap = createLobbyState('p1');
+    sSwap.rules.mysteryTilesEnabled = true;
+    sSwap = startGame(sSwap, () => 0.4).state;
+    sSwap.mysteryTiles[0] = { globalIdx: 4, ttl: 20 };
+    sSwap.tokens.ruby = [1, -1, -1, -1];
+    sSwap.tokens.saffron = [10, -1, -1, -1]; // global (26+10)%52 = 36
+    const rSw = applyRoll(sSwap, 3).state;
+    const mSw = applyMove(rSw, 0, () => 0.96); // kind='swap'
+    assert.equal(mSw.event.mystery.kind, 'swap');
+    assert.equal(getGlobalTrackIndex('ruby', mSw.state.tokens.ruby[0]), 36);
+    assert.equal(getGlobalTrackIndex('saffron', mSw.state.tokens.saffron[0]), 4);
+  }
+
+  // 3. Near-miss grants +1 Focus Charge when enabled (without double-awarding on no_moves).
+  {
+    let s = createLobbyState('p1');
+    s.rules.chargeEnabled = true;
+    s = startGame(s).state;
+    s.tokens.ruby = [1, -1, -1, -1];
+    s.tokens.saffron = [31, -1, -1, -1]; // global 5 -> needs 4 to capture, roll 3 misses by 1
+    const r = applyRoll(s, 3);
+    assert.ok(r.event.nearMiss);
+    assert.equal(r.state.charge.ruby, 1, 'Near-miss must award +1 Focus Charge');
+  }
+
+  // 4. Greed Penalty drops furthest outer-track token back 6 steps on 3rd 6.
+  {
+    let s = createLobbyState('p1');
+    s.rules.greedPenaltyEnabled = true;
+    s = startGame(s).state;
+    s.tokens.ruby = [10, -1, -1, -1];
+    s.consecutiveSixes = 2;
+    const r = applyRoll(s, 6);
+    assert.equal(r.event.type, 'triple_six');
+    assert.ok(r.event.greedSlip);
+    assert.equal(r.state.tokens.ruby[0], 4);
+  }
+
+  // 5. Final-minute Rush double points doubles step and capture rewards.
+  {
+    let s = createLobbyState('p1');
+    s.rules.matchFormat = 'rush';
+    s = startGame(s).state;
+    s.rushDoublePoints = true;
+    s.tokens.ruby = [2, -1, -1, -1];
+    s.tokens.saffron = [30, -1, -1, -1]; // global 4
+    s.telemetry.score.ruby = 0;
+    const m = applyMove(applyRoll(s, 2).state, 0);
+    // 2 steps * 2 + 15 capture * 2 = 34
+    assert.equal(m.state.telemetry.score.ruby, 34, 'Rush double points must double steps and capture bonus');
+  }
+
+  // 6. Full 4P Party Chaos match runs cleanly to completion without errors or infinite loops.
+  {
+    let s = createLobbyState('p1');
+    for (const c of COLORS) s.seats[c].type = 'bot';
+    s.rules.diceMode = 'director';
+    s.rules.bountyEnabled = true;
+    s.rules.mysteryTilesEnabled = true;
+    s.rules.chargeEnabled = true;
+    s.rules.greedPenaltyEnabled = true;
+    s = startGame(s).state;
+    let steps = 0;
+    while (s.phase === 'playing' && steps < 3000) {
+      if (s.turnPhase === 'roll') {
+        s = shouldBotUseCharge(s) ? applyChoiceRoll(s).state : applyRoll(s).state;
+      } else if (s.turnPhase === 'choose_die') {
+        s = selectChoiceDie(s, chooseBotDieOption(s)).state;
+      } else {
+        s = applyMove(s, chooseBotMove(s)).state;
+      }
+      steps += 1;
+    }
+    assert.equal(s.phase, 'finished', 'Party Chaos match must finish cleanly');
+  }
+}
+
 testBoardGeometry();
 testStartAndTurnRotation();
 testCaptureAndSafeSquares();
@@ -867,5 +1013,6 @@ testOpenAndSprintFormats();
 testStakesRevengeAndNearMiss();
 testSmartBotTacticsAndBenchmark();
 testRegressionFixes();
+testPartyChaosSystem();
 runMonteCarloComparison();
 console.log('ALL_LUDO_ENGINE_TESTS_PASSED');

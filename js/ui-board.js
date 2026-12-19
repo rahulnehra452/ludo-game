@@ -18,7 +18,8 @@ import {
   getBlockadedSquares,
   getRollStakes,
   isHomeUnlocked,
-} from './ludo-engine.js?v=20261219h';
+  isTokenShielded,
+} from './ludo-engine.js?v=20261219i';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -913,6 +914,96 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
           'font-weight': 700,
           fill: pal.deep,
         }, stakesLayer).textContent = 'SH';
+      }
+    }
+
+    // 1b. Rotating Mystery Tiles (visible in both roll and move phases).
+    if (state.rules?.mysteryTilesEnabled && Array.isArray(state.mysteryTiles)) {
+      for (const tile of state.mysteryTiles) {
+        const cell = MAIN_TRACK[tile.globalIdx];
+        if (!cell) continue;
+        const [mx, my] = rot(cell[0] + 0.5, cell[1] + 0.5);
+        el('rect', {
+          x: mx - 0.42,
+          y: my - 0.42,
+          width: 0.84,
+          height: 0.84,
+          rx: 0.16,
+          fill: '#7C3AED',
+          'fill-opacity': 0.18,
+          stroke: '#6D28D9',
+          'stroke-width': 0.06,
+          'stroke-dasharray': '0.14 0.08',
+          class: 'mystery-tile-ring',
+        }, stakesLayer);
+        el('text', {
+          x: mx,
+          y: my + 0.12,
+          'text-anchor': 'middle',
+          'font-size': 0.42,
+          'font-weight': 800,
+          fill: '#5B21B6',
+          'font-family': 'Avenir Next, Segoe UI, sans-serif',
+        }, stakesLayer).textContent = '?';
+      }
+    }
+
+    // 1c. Mystery Temp Shield halos on protected tokens.
+    const limit = getFormatTokenCount(state);
+    for (const c of COLORS) {
+      for (let i = 0; i < limit; i += 1) {
+        if (!isTokenShielded(state, c, i)) continue;
+        const pos = state.tokens?.[c]?.[i];
+        if (pos === undefined || pos < 0 || pos >= 51) continue;
+        const [sx, sy] = rot(...getTokenGridCoords(c, i, pos));
+        el('circle', {
+          cx: sx,
+          cy: sy,
+          r: 0.43,
+          fill: '#0EA5E9',
+          'fill-opacity': 0.18,
+          stroke: '#0284C7',
+          'stroke-width': 0.065,
+          class: 'shield-ring',
+        }, stakesLayer);
+      }
+    }
+
+    // 1d. Leader Bounty target ring.
+    if (state.rules?.bountyEnabled && state.bountyTarget && state.bountyTarget.globalIdx !== null) {
+      const bCell = MAIN_TRACK[state.bountyTarget.globalIdx];
+      if (bCell) {
+        const [bx, by] = rot(bCell[0] + 0.5, bCell[1] + 0.5);
+        el('circle', {
+          cx: bx,
+          cy: by,
+          r: 0.47,
+          fill: '#F59E0B',
+          'fill-opacity': 0.22,
+          stroke: '#B45309',
+          'stroke-width': 0.075,
+          'stroke-dasharray': '0.16 0.08',
+          class: 'bounty-ring',
+        }, stakesLayer);
+        el('rect', {
+          x: bx - 0.25,
+          y: by - 0.5,
+          width: 0.5,
+          height: 0.24,
+          rx: 0.07,
+          fill: '#B45309',
+          stroke: '#FFFFFF',
+          'stroke-width': 0.025,
+        }, stakesLayer);
+        el('text', {
+          x: bx,
+          y: by - 0.33,
+          'text-anchor': 'middle',
+          'font-size': 0.145,
+          'font-weight': 800,
+          fill: '#FFFFFF',
+          'font-family': 'Avenir Next, Segoe UI, sans-serif',
+        }, stakesLayer).textContent = 'BNTY';
       }
     }
 
