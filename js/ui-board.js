@@ -19,7 +19,7 @@ import {
   getRollStakes,
   isHomeUnlocked,
   isTokenShielded,
-} from './ludo-engine.js?v=20261220i';
+} from './ludo-engine.js?v=20261220j';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -170,6 +170,8 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
   });
 
   const defs = el('defs', {}, svg);
+  const gridClip = el('clipPath', { id: 'board-grid-clip' }, defs);
+  el('rect', { x: 0, y: 0, width: 15, height: 15, rx: 0.28, ry: 0.28 }, gridClip);
 
   const pinMetal = el('linearGradient', { id: 'pin-metal', x1: '0%', y1: '0%', x2: '100%', y2: '100%' }, defs);
   el('stop', { offset: '0%', 'stop-color': '#FFFFFF' }, pinMetal);
@@ -193,7 +195,7 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
     'flood-opacity': 0.36,
   }, pinShadow);
 
-  const staticLayer = el('g', { id: 'board-static' }, svg);
+  const staticLayer = el('g', { id: 'board-static', 'clip-path': 'url(#board-grid-clip)' }, svg);
   const staticRotLayer = el('g', { id: 'board-static-rot' }, staticLayer);
   const lastMoveLayer = el('g', { id: 'board-last-move' }, svg);
   const stakesLayer = el('g', { id: 'board-stakes' }, svg);
