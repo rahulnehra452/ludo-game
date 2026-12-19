@@ -20,7 +20,7 @@ A colorful, lacquered-tabletop Ludo game built specifically for the Free4Talk Ex
 | Field | Value |
 |---|---|
 | App Name | `Ludo Game` (9 / 20 chars) |
-| App Description | `Colorful 2 to 4 player tabletop Ludo for Free4Talk rooms with bots, safe stars, and Evening mode.` (97 / 150 chars) |
+| App Description | `Roll the dice, race your 4 pieces around the board, and knock rivals back to start. First to get all pieces home wins! (2-4 players)` (132 / 150 chars) |
 | Required files | `index.html`, `icon.png` (48 x 48 RGBA PNG) |
 
 ## Files
