@@ -176,6 +176,12 @@ const dom = {
   btnUndo: document.getElementById('btn-undo'),
   reactionsRow: document.getElementById('reactions-row'),
   lobbyPanel: document.getElementById('lobby-panel'),
+  lobbyModeStep: document.getElementById('lobby-mode-step'),
+  lobbySetupStep: document.getElementById('lobby-setup-step'),
+  btnChoosePass: document.getElementById('btn-choose-pass'),
+  btnChooseBots: document.getElementById('btn-choose-bots'),
+  btnLobbyBack: document.getElementById('btn-lobby-back'),
+  lobbySetupTitle: document.getElementById('lobby-setup-title'),
   btnSeatRoom: document.getElementById('btn-seat-room'),
   lobbyNote: document.getElementById('lobby-note'),
   playerCountGroup: document.getElementById('player-count-group'),
@@ -266,8 +272,9 @@ const app = {
   lastNoticeAction: null,
   theme: 'light',
   boardRotation: 0,
-  localMatchType: 'bots',
-  autoDefaultBotColor: 'saffron',
+  localMatchType: 'pass',
+  localLobbyStep: 'mode', // 'mode' | 'setup'
+  autoDefaultBotColor: null,
   undoStack: [],
   consecutiveTimeouts: {},
   stats: { games: 0, wins: 0, captures: 0 },
@@ -1063,8 +1070,12 @@ const bridge = createFree4TalkBridge({
     if (app.mode !== 'connecting') return;
     app.mode = 'local';
     app.me = { id: 'local-owner', role: ROLE.OWNER };
+    app.localMatchType = 'pass';
+    app.localLobbyStep = 'mode';
     app.state = applySavedRulesToLobby(createLobbyState('local-owner'));
-    app.autoDefaultBotColor = 'saffron';
+    app.state.seats.saffron.type = 'human';
+    app.state.seats.saffron.ownerId = 'local-owner';
+    app.autoDefaultBotColor = null;
     app.undoStack = [];
     app.consecutiveTimeouts = {};
     app.displayDice = 0;
@@ -1085,8 +1096,12 @@ function switchToLocalPractice() {
   app.mode = 'local';
   app.ownerMissing = false;
   app.me = { id: 'local-owner', role: ROLE.OWNER };
+  app.localMatchType = 'pass';
+  app.localLobbyStep = 'mode';
   app.state = applySavedRulesToLobby(createLobbyState('local-owner'));
-  app.autoDefaultBotColor = 'saffron';
+  app.state.seats.saffron.type = 'human';
+  app.state.seats.saffron.ownerId = 'local-owner';
+  app.autoDefaultBotColor = null;
   app.moveHistory = [];
   app.undoStack = [];
   app.consecutiveTimeouts = {};
@@ -2081,9 +2096,22 @@ function seatWaitingParticipants() {
 
 function renderLobbyPanel() {
   const isHost = isAuthority();
+  const isLocalModeStep = app.mode === 'local' && app.localLobbyStep === 'mode';
+  if (dom.lobbyModeStep) dom.lobbyModeStep.hidden = !isLocalModeStep;
+  if (dom.lobbySetupStep) dom.lobbySetupStep.hidden = isLocalModeStep;
+  if (isLocalModeStep) return;
+
+  if (dom.btnLobbyBack) dom.btnLobbyBack.hidden = app.mode !== 'local';
+  if (dom.lobbySetupTitle) {
+    dom.lobbySetupTitle.textContent =
+      app.mode === 'local'
+        ? (app.localMatchType === 'bots' ? 'Practice vs Computer' : 'Play with Friends')
+        : 'Match Setup';
+  }
+
   const activeCountNow = activeSeatColors(app.state).length;
   dom.playerCountGroup.hidden = !isHost;
-  dom.localPresets.hidden = app.mode !== 'local';
+  dom.localPresets.hidden = true;
   for (const btn of dom.playerCountRow.querySelectorAll('button[data-players]')) {
     const isSel = Number(btn.dataset.players) === activeCountNow;
     btn.classList.toggle('is-active', isSel);
@@ -2098,13 +2126,7 @@ function renderLobbyPanel() {
   }
   if (app.mode === 'local') {
     const hasBot = COLORS.some((c) => app.state.seats[c].type === 'bot');
-    const inferredMode = hasBot ? 'bots' : activeCountNow >= 2 ? 'pass' : app.localMatchType;
-    app.localMatchType = inferredMode;
-    for (const btn of dom.localPresets.querySelectorAll('button[data-local-mode]')) {
-      const isSel = btn.dataset.localMode === inferredMode;
-      btn.classList.toggle('is-active', isSel);
-      btn.setAttribute('aria-pressed', String(isSel));
-    }
+    if (hasBot) app.localMatchType = 'bots';
   }
   dom.rulesFieldset.disabled = !isHost;
   dom.optDiceMode.value = app.state.rules.diceMode || 'bag';
@@ -2170,7 +2192,7 @@ function renderLobbyPanel() {
   for (const color of COLORS) {
     const meta = COLOR_META[color];
     const seat = app.state.seats[color];
-    const identityKey = `${isHost ? 1 : 0}:${seat.type}:${seat.ownerId || ''}:${seat.botStyle || ''}:${seatsLocked ? 1 : 0}:${app.mode}:${app.theme}:${mySeatColor || ''}:${participantsKey}`;
+    const identityKey = `${isHost ? 1 : 0}:${seat.type}:${seat.ownerId || ''}:${seat.botStyle || ''}:${seatsLocked ? 1 : 0}:${app.mode}:${app.localMatchType}:${app.theme}:${mySeatColor || ''}:${participantsKey}`;
     const prevRow = existingRows.get(color);
     if (prevRow && prevRow.dataset.identity === identityKey) {
       continue;
@@ -2229,15 +2251,21 @@ function renderLobbyPanel() {
     actions.className = 'seat-card-actions';
 
     if (isHost && app.mode === 'local') {
+      const isFriendsOnly = app.localMatchType !== 'bots';
       const seg = document.createElement('div');
-      seg.className = 'seat-mode-seg';
+      seg.className = `seat-mode-seg${isFriendsOnly ? ' seat-mode-seg--two' : ''}`;
       seg.setAttribute('role', 'group');
       seg.setAttribute('aria-label', `${meta.name} seat mode`);
-      const options = [
-        { id: 'human', label: 'Human' },
-        { id: 'bot', label: 'Bot' },
-        { id: 'empty', label: 'Off' },
-      ];
+      const options = isFriendsOnly
+        ? [
+            { id: 'human', label: 'Play' },
+            { id: 'empty', label: 'Off' },
+          ]
+        : [
+            { id: 'human', label: 'You' },
+            { id: 'bot', label: 'Bot' },
+            { id: 'empty', label: 'Off' },
+          ];
       for (const opt of options) {
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -2354,10 +2382,13 @@ function renderLobbyPanel() {
 
   const activeCount = activeSeatColors(app.state).length;
   const botCount = COLORS.filter((c) => app.state.seats[c].type === 'bot').length;
+  const isLocalPass = app.mode === 'local' && app.localMatchType !== 'bots';
   dom.btnStart.hidden = !isHost;
-  dom.btnStart.disabled = false;
+  dom.btnStart.disabled = isLocalPass && activeCount < 2;
   if (isHost) {
-    if (activeCount < 2) {
+    if (isLocalPass) {
+      dom.btnStart.textContent = activeCount < 2 ? 'Enable at least 2 seats' : `Start Match (${activeCount}P)`;
+    } else if (activeCount < 2) {
       dom.btnStart.textContent = activeCount === 0 ? 'Quick Start (1v1 Bot)' : 'Start vs Bot';
     } else if (app.state.rules.teamMode && activeCount < 4) {
       dom.btnStart.textContent = 'Fill Bots & Start 2v2';
@@ -3164,6 +3195,28 @@ dom.btnSeatRoom?.addEventListener('click', () => {
   seatWaitingParticipants();
 });
 
+dom.btnChoosePass?.addEventListener('click', () => {
+  if (app.mode !== 'local') return;
+  app.localMatchType = 'pass';
+  app.localLobbyStep = 'setup';
+  const count = Math.max(2, Math.min(4, activeSeatColors(app.state).length || 2));
+  applyPlayerCountPreset(count);
+});
+
+dom.btnChooseBots?.addEventListener('click', () => {
+  if (app.mode !== 'local') return;
+  app.localMatchType = 'bots';
+  app.localLobbyStep = 'setup';
+  const count = Math.max(2, Math.min(4, activeSeatColors(app.state).length || 2));
+  applyPlayerCountPreset(count);
+});
+
+dom.btnLobbyBack?.addEventListener('click', () => {
+  if (app.mode !== 'local') return;
+  app.localLobbyStep = 'mode';
+  renderLobbyPanel();
+});
+
 dom.btnStart.addEventListener('click', () => {
   if (!isAuthority()) return;
   cancelAnimations();
@@ -3174,7 +3227,8 @@ dom.btnStart.addEventListener('click', () => {
   }
 
   let active = activeSeatColors(app.state);
-  if (app.state.rules?.teamMode && active.length < 4) {
+  const isLocalPass = app.mode === 'local' && app.localMatchType !== 'bots';
+  if (!isLocalPass && app.state.rules?.teamMode && active.length < 4) {
     for (const color of COLORS) {
       if (app.state.seats[color].type === 'empty') {
         app.state.seats[color].type = 'bot';
@@ -3182,7 +3236,7 @@ dom.btnStart.addEventListener('click', () => {
       }
     }
     active = activeSeatColors(app.state);
-  } else if (active.length < 2) {
+  } else if (!isLocalPass && active.length < 2) {
     if (active.length === 0) {
       app.state.seats.ruby.type = 'human';
       app.state.seats.ruby.ownerId = app.mode === 'f4t' ? app.me.id : 'local-owner';

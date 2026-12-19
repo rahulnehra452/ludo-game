@@ -1357,11 +1357,95 @@ input:disabled {
   gap: 8px;
 }
 
+.lobby-mode-step,
+.lobby-setup-step {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mode-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.mode-choice-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 16px 16px;
+  border-radius: var(--radius-card);
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-table);
+  color: var(--ink-primary);
+  text-align: left;
+  font-family: var(--font-ui);
+  transition: border-color 140ms ease, background-color 140ms ease, transform 100ms ease;
+}
+
+.mode-choice-btn:hover {
+  border-color: var(--accent-solid);
+  background: var(--bg-sunken);
+}
+
+.mode-choice-btn:active {
+  transform: translateY(1px);
+}
+
+.mode-choice-btn--primary {
+  border-color: var(--accent-solid);
+  background: var(--accent-solid);
+  color: var(--accent-ink);
+}
+
+.mode-choice-btn--primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.mode-choice-title {
+  font-family: var(--font-display);
+  font-size: 1.08rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.mode-choice-sub {
+  font-size: var(--text-small);
+  opacity: 0.88;
+}
+
 .lobby-head-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 8px;
+}
+
+.lobby-head-row .chip-action-btn {
+  margin-left: auto;
+}
+
+.back-chip-btn {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-table);
+  color: var(--ink-primary);
+  font-family: var(--font-ui);
+  font-size: 0.76rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.back-chip-btn:hover {
+  background: var(--bg-sunken);
+  border-color: var(--ink-primary);
 }
 
 .chip-action-btn {
@@ -1584,6 +1668,10 @@ input:disabled {
   border-radius: 7px;
   background: var(--bg-sunken);
   border: 1px solid var(--border-subtle);
+}
+
+.seat-mode-seg--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .seat-mode-btn {
