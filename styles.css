@@ -1477,6 +1477,39 @@ a.primary-btn {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 25%, transparent);
 }
 
+.corner-pill-name {
+  display: inline-flex;
+  align-items: center;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.corner-pill-name iframe {
+  width: 96px;
+  height: 16px;
+  color-scheme: light;
+  background: transparent;
+}
+
+.turn-player .player-name-slot {
+  max-width: 190px;
+  height: 24px;
+}
+
+.turn-player .player-name-slot iframe {
+  width: 190px;
+  height: 24px;
+}
+
+.rename-dialog-input {
+  width: 100%;
+  min-height: 40px;
+  font-size: 0.95rem;
+  padding: 8px 12px;
+}
+
 .player-leave-btn {
   color: var(--ruby-text);
   border-color: color-mix(in srgb, var(--ruby-deep) 45%, var(--border-subtle));

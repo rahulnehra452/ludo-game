@@ -19,7 +19,7 @@ import {
   getRollStakes,
   isHomeUnlocked,
   isTokenShielded,
-} from './ludo-engine.js?v=20261220g';
+} from './ludo-engine.js?v=20261220h';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -835,7 +835,12 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
 
       const nameEl = document.createElement('span');
       nameEl.className = 'corner-pill-name';
-      nameEl.textContent = callbacks.getSeatLabel ? callbacks.getSeatLabel(color) : COLOR_META[color].name;
+      const customNode = callbacks.getSeatLabelNode ? callbacks.getSeatLabelNode(color) : null;
+      if (customNode) {
+        nameEl.appendChild(customNode);
+      } else {
+        nameEl.textContent = callbacks.getSeatLabel ? callbacks.getSeatLabel(color) : COLOR_META[color].name;
+      }
       pill.appendChild(nameEl);
 
       cornerLayer.appendChild(pill);
