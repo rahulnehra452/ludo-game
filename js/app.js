@@ -27,10 +27,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220u';
-import { createBoardRenderer } from './ui-board.js?v=20261220u';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220u';
-import { createSoundEngine } from './sound.js?v=20261220u';
+} from './ludo-engine.js?v=20261220v';
+import { createBoardRenderer } from './ui-board.js?v=20261220v';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220v';
+import { createSoundEngine } from './sound.js?v=20261220v';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -1965,27 +1965,31 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
 
   if (!reduced) {
     const isTense = suspense === 'high' || suspense === 'clutch';
-    const spinMs = quickFinish ? (isTense ? 480 : 340) : (isTense ? 920 : 840);
-    dom.dieFace.style?.setProperty?.('--spin-dur', `${spinMs}ms`);
+    const spinMs = quickFinish ? (isTense ? 460 : 320) : (isTense ? 900 : 820);
     dom.dieFace.classList.add('is-cube-active');
     dom.dieFace.innerHTML = renderDieCubeHtml();
     const cube = dom.dieFace.querySelector?.('.die-cube');
     if (cube?.style) {
       const [baseX, baseY] = DIE_FACE_ANGLES[finalValue] || [0, 0];
-      const extraTurnsX = quickFinish ? 1 : 2 + (Math.random() < 0.45 ? 1 : 0);
-      const extraTurnsY = quickFinish ? 1 : 2 + (Math.random() < 0.45 ? 1 : 0);
+      const turnsX = quickFinish ? 1 : 2;
+      const turnsY = quickFinish ? 1 : 2;
       const dirX = Math.random() < 0.5 ? 1 : -1;
       const dirY = Math.random() < 0.5 ? 1 : -1;
-      const startX = -dirX * (18 + Math.round(Math.random() * 24));
-      const startY = -dirY * (18 + Math.round(Math.random() * 24));
-      cube.style.setProperty('--spin-dur', `${spinMs}ms`);
+      const endX = baseX + dirX * turnsX * 360;
+      const endY = baseY + dirY * turnsY * 360;
       cube.style.transition = 'none';
-      cube.style.transform = `rotateX(${startX}deg) rotateY(${startY}deg)`;
-      void cube.offsetWidth;
-      cube.style.transition = `transform ${spinMs}ms cubic-bezier(0.16, 0.88, 0.24, 1)`;
-      cube.classList.add('is-hopping');
-      cube.style.transform = `rotateX(${baseX + dirX * extraTurnsX * 360}deg) rotateY(${baseY + dirY * extraTurnsY * 360}deg)`;
-      await new Promise((r) => window.setTimeout(r, spinMs));
+      cube.style.transform = `translate3d(0, 0, 0) scale(1) rotateX(0deg) rotateY(0deg)`;
+      const startSpin = () => {
+        if (token !== app.diceRollToken) return;
+        cube.style.transition = `transform ${spinMs}ms cubic-bezier(0.22, 0.9, 0.25, 1)`;
+        cube.style.transform = `translate3d(0, 0, 0) scale(1) rotateX(${endX}deg) rotateY(${endY}deg)`;
+      };
+      if (typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => window.requestAnimationFrame(startSpin));
+      } else {
+        startSpin();
+      }
+      await new Promise((r) => window.setTimeout(r, spinMs + 40));
     } else {
       await new Promise((r) => window.setTimeout(r, 120));
     }
