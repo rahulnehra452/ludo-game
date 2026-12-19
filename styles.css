@@ -1764,6 +1764,19 @@ body.is-minimized .app-shell {
   font-weight: 700;
 }
 
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.settings-volume {
+  width: 140px;
+  accent-color: var(--accent-solid);
+}
+
 .close-btn {
   min-height: 44px;
   padding: 0 14px;

@@ -89,6 +89,17 @@
           <button
             type="button"
             class="tool-btn"
+            id="btn-settings"
+            aria-haspopup="dialog"
+            aria-controls="settings-dialog"
+          >
+            <span class="btn-icon" aria-hidden="true" id="settings-icon"></span>
+            <span class="tool-label">Settings</span>
+          </button>
+
+          <button
+            type="button"
+            class="tool-btn"
             id="btn-resync"
             aria-label="Re-sync game state with host"
             hidden
@@ -408,6 +419,58 @@
           <li>Yellow uses a circle mark.</li>
           <li>Blue uses a square mark.</li>
         </ul>
+      </div>
+    </dialog>
+
+    <!-- Settings Dialog -->
+    <dialog class="app-dialog" id="settings-dialog" aria-labelledby="settings-title">
+      <div class="dialog-body">
+        <div class="dialog-head">
+          <h2 class="dialog-title" id="settings-title">Settings</h2>
+          <button type="button" class="close-btn" id="btn-settings-close" aria-label="Close settings">Close</button>
+        </div>
+
+        <div class="settings-section">
+          <h3 class="dialog-subhead">Display &amp; Board</h3>
+          <label class="select-row" for="set-theme">
+            <span>Theme</span>
+            <select id="set-theme" class="rule-select">
+              <option value="light">Daylight</option>
+              <option value="dark">Evening</option>
+            </select>
+          </label>
+          <label class="select-row" for="set-rotation">
+            <span>Board orientation</span>
+            <select id="set-rotation" class="rule-select">
+              <option value="0">Red top-left (0 deg)</option>
+              <option value="1">Blue top-left (90 deg)</option>
+              <option value="2">Yellow top-left (180 deg)</option>
+              <option value="3">Green top-left (270 deg)</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="settings-section">
+          <h3 class="dialog-subhead">Audio</h3>
+          <label class="toggle-row" for="set-muted">
+            <input type="checkbox" id="set-muted" />
+            <span>Mute sound effects</span>
+          </label>
+          <label class="select-row" for="set-volume">
+            <span>Volume (<span id="set-volume-val">85%</span>)</span>
+            <input type="range" id="set-volume" class="settings-volume" min="0" max="100" step="5" value="85" />
+          </label>
+        </div>
+
+        <div class="settings-section" id="settings-match-rules" hidden>
+          <h3 class="dialog-subhead">Current match rules</h3>
+          <p class="panel-note" id="settings-rules-summary"></p>
+        </div>
+
+        <div class="settings-section">
+          <button type="button" class="secondary-btn" id="btn-reset-prefs">Reset saved rules &amp; stats</button>
+          <p class="panel-note" id="settings-note" aria-live="polite" hidden></p>
+        </div>
       </div>
     </dialog>
 

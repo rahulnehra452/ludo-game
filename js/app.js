@@ -99,6 +99,9 @@ function renderIconSvg(name) {
   if (name === 'rotate') {
     return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`;
   }
+  if (name === 'settings') {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
+  }
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.5 2.5 0 0 1 4.9.8c0 1.8-2.4 2.2-2.4 3.8"/><circle cx="12" cy="17.2" r="0.8" fill="currentColor"/></svg>`;
 }
 
@@ -123,6 +126,8 @@ const dom = {
   themeLabel: document.getElementById('theme-label'),
   btnRules: document.getElementById('btn-rules'),
   rulesIcon: document.getElementById('rules-icon'),
+  btnSettings: document.getElementById('btn-settings'),
+  settingsIcon: document.getElementById('settings-icon'),
   btnResync: document.getElementById('btn-resync'),
   btnLobby: document.getElementById('btn-lobby'),
   lobbyIcon: document.getElementById('lobby-icon'),
@@ -206,6 +211,17 @@ const dom = {
   btnVictoryClose: document.getElementById('btn-victory-close'),
   rulesDialog: document.getElementById('rules-dialog'),
   btnRulesClose: document.getElementById('btn-rules-close'),
+  settingsDialog: document.getElementById('settings-dialog'),
+  btnSettingsClose: document.getElementById('btn-settings-close'),
+  setTheme: document.getElementById('set-theme'),
+  setRotation: document.getElementById('set-rotation'),
+  setMuted: document.getElementById('set-muted'),
+  setVolume: document.getElementById('set-volume'),
+  setVolumeVal: document.getElementById('set-volume-val'),
+  settingsMatchRules: document.getElementById('settings-match-rules'),
+  settingsRulesSummary: document.getElementById('settings-rules-summary'),
+  btnResetPrefs: document.getElementById('btn-reset-prefs'),
+  settingsNote: document.getElementById('settings-note'),
   confirmLobbyDialog: document.getElementById('confirm-lobby-dialog'),
   btnConfirmLobbyYes: document.getElementById('btn-confirm-lobby-yes'),
   btnConfirmLobbyNo: document.getElementById('btn-confirm-lobby-no'),
@@ -393,7 +409,34 @@ function updateToolbarButtons() {
   dom.rulesIcon.innerHTML = renderIconSvg('help');
   dom.lobbyIcon.innerHTML = renderIconSvg('lobby');
   if (dom.rotateIcon) dom.rotateIcon.innerHTML = renderIconSvg('rotate');
-  if (dom.soundVolume) dom.soundVolume.value = String(Math.round(sound.getVolume() * 100));
+  if (dom.settingsIcon) dom.settingsIcon.innerHTML = renderIconSvg('settings');
+  const volPct = Math.round(sound.getVolume() * 100);
+  if (dom.soundVolume) dom.soundVolume.value = String(volPct);
+  if (dom.setTheme) dom.setTheme.value = app.theme;
+  if (dom.setRotation) dom.setRotation.value = String(app.boardRotation);
+  if (dom.setMuted) dom.setMuted.checked = userMuted;
+  if (dom.setVolume) dom.setVolume.value = String(volPct);
+  if (dom.setVolumeVal) dom.setVolumeVal.textContent = `${volPct}%`;
+}
+
+function renderSettingsDialog() {
+  updateToolbarButtons();
+  const isActive = app.state.phase === 'playing' || app.state.phase === 'finished';
+  dom.settingsMatchRules.hidden = !isActive;
+  if (isActive) {
+    const r = app.state.rules;
+    const parts = [
+      DICE_MODE_LABELS[r.diceMode] || 'Smooth Bag',
+      r.matchFormat === 'sprint' ? 'Sprint (2 tokens)' : r.matchFormat === 'open' ? 'Open Start' : 'Classic (4 tokens)',
+      r.turnTimerSec > 0 ? `${r.turnTimerSec}s timer` : 'Timer off',
+    ];
+    if (r.teamMode) parts.push('Team 2v2');
+    if (r.firstWinnerEnds) parts.push('Quick win');
+    if (r.chargeEnabled) parts.push('Focus Charge');
+    if (r.blockadeEnabled) parts.push('Pair Shield');
+    if (r.tripleSixForfeit) parts.push('Triple-6 forfeit');
+    dom.settingsRulesSummary.textContent = parts.join(' | ');
+  }
 }
 
 function announce(text) {
@@ -832,6 +875,7 @@ const bridge = createFree4TalkBridge({
     sound.setMinimizedMuted(isMin);
     if (isMin) {
       if (dom.rulesDialog.open) dom.rulesDialog.close();
+      if (dom.settingsDialog.open) dom.settingsDialog.close();
       if (dom.victoryDialog.open) dom.victoryDialog.close();
       if (dom.confirmLobbyDialog.open) dom.confirmLobbyDialog.close();
     } else {
@@ -892,6 +936,7 @@ function switchToLocalPractice() {
   if (dom.victoryDialog.open) dom.victoryDialog.close();
   if (dom.confirmLobbyDialog.open) dom.confirmLobbyDialog.close();
   if (dom.rulesDialog.open) dom.rulesDialog.close();
+  if (dom.settingsDialog.open) dom.settingsDialog.close();
   app.mode = 'local';
   app.ownerMissing = false;
   app.me = { id: 'local-owner', role: ROLE.OWNER };
@@ -2556,12 +2601,14 @@ dom.soundVolume.addEventListener('input', () => {
   if (!Number.isFinite(pct)) return;
   sound.setVolume(pct / 100);
   writeStorage(STORAGE_VOLUME, String(pct));
+  updateToolbarButtons();
 });
 
 dom.btnRotate.addEventListener('click', () => {
   app.boardRotation = (app.boardRotation + 1) % 4;
   board.setRotation(app.boardRotation);
   writeStorage(STORAGE_ROTATION, String(app.boardRotation));
+  updateToolbarButtons();
   renderAll();
 });
 
@@ -2585,6 +2632,69 @@ dom.btnRules.addEventListener('click', () => {
 
 dom.btnRulesClose.addEventListener('click', () => {
   dom.rulesDialog.close();
+});
+
+dom.btnSettings.addEventListener('click', () => {
+  dom.settingsNote.hidden = true;
+  dom.settingsNote.textContent = '';
+  renderSettingsDialog();
+  dom.settingsDialog.showModal();
+});
+
+dom.btnSettingsClose.addEventListener('click', () => {
+  dom.settingsDialog.close();
+});
+
+dom.setTheme.addEventListener('change', () => {
+  applyTheme(dom.setTheme.value);
+});
+
+dom.setRotation.addEventListener('change', () => {
+  const rot = Number(dom.setRotation.value);
+  if (!Number.isInteger(rot)) return;
+  app.boardRotation = ((rot % 4) + 4) % 4;
+  board.setRotation(app.boardRotation);
+  writeStorage(STORAGE_ROTATION, String(app.boardRotation));
+  updateToolbarButtons();
+  renderAll();
+});
+
+dom.setMuted.addEventListener('change', () => {
+  const nextMuted = dom.setMuted.checked;
+  sound.setUserMuted(nextMuted);
+  writeStorage(STORAGE_MUTED, String(nextMuted));
+  updateToolbarButtons();
+});
+
+dom.setVolume.addEventListener('input', () => {
+  const pct = Number(dom.setVolume.value);
+  if (!Number.isFinite(pct)) return;
+  sound.setVolume(pct / 100);
+  writeStorage(STORAGE_VOLUME, String(pct));
+  updateToolbarButtons();
+});
+
+dom.btnResetPrefs.addEventListener('click', () => {
+  try {
+    window.localStorage.removeItem(STORAGE_RULES);
+    window.localStorage.removeItem(STORAGE_STATS);
+    window.localStorage.removeItem(STORAGE_ROTATION);
+  } catch {
+    // Ignore storage restrictions.
+  }
+  app.stats = { games: 0, wins: 0, captures: 0 };
+  app.boardRotation = 0;
+  board.setRotation(0);
+  if (isAuthority() && app.state.phase === 'lobby') {
+    app.state.rules = { ...DEFAULT_RULES };
+    app.state.tokens = createFreshTokens(app.state.rules.matchFormat);
+    app.state.seq += 1;
+    broadcastState();
+  }
+  dom.settingsNote.textContent = 'Saved rules, stats, and rotation reset.';
+  dom.settingsNote.hidden = false;
+  updateToolbarButtons();
+  renderAll();
 });
 
 function performReturnToLobby() {
@@ -2820,7 +2930,7 @@ dom.btnVictoryClose.addEventListener('click', () => {
 });
 
 // Close dialogs when clicking backdrop
-for (const dlg of [dom.rulesDialog, dom.victoryDialog, dom.confirmLobbyDialog]) {
+for (const dlg of [dom.rulesDialog, dom.settingsDialog, dom.victoryDialog, dom.confirmLobbyDialog]) {
   dlg.addEventListener('click', (event) => {
     if (event.target === dlg && event.detail !== 0) {
       dlg.close();
@@ -2831,7 +2941,7 @@ for (const dlg of [dom.rulesDialog, dom.victoryDialog, dom.confirmLobbyDialog]) 
 // Keyboard shortcuts (Space/R to roll, 1-4 to pick legal token)
 window.addEventListener('keydown', (event) => {
   if (app.displayMode === DISPLAY_MODE.MINIMIZED) return;
-  if (dom.rulesDialog.open || dom.victoryDialog.open || dom.confirmLobbyDialog.open) return;
+  if (dom.rulesDialog.open || dom.settingsDialog.open || dom.victoryDialog.open || dom.confirmLobbyDialog.open) return;
   const tag = event.target ? event.target.tagName : '';
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
 
