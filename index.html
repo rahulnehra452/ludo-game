@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <title>Ludo Pro for Free4Talk</title>
-    <link rel="icon" type="image/png" href="./icon.png?v=20261220o" />
-    <link rel="stylesheet" href="./styles.css?v=20261220o" />
+    <link rel="icon" type="image/png" href="./icon.png?v=20261220p" />
+    <link rel="stylesheet" href="./styles.css?v=20261220p" />
   </head>
   <body>
     <a class="skip-link" href="#board-heading">Skip to board</a>
@@ -133,7 +133,7 @@
             <div class="dice-zone" id="dice-zone">
               <button type="button" class="roll-btn" id="btn-roll">
                 <span class="die-face" id="die-face" aria-hidden="true"></span>
-                <img class="roll-hand-cue" id="roll-hand-cue" src="./assets/tap-hand.png?v=20261220o" alt="" aria-hidden="true" hidden />
+                <img class="roll-hand-cue" id="roll-hand-cue" src="./assets/tap-hand.png?v=20261220p" alt="" aria-hidden="true" hidden />
                 <span class="roll-copy sr-only">
                   <span class="roll-primary" id="roll-primary">Roll</span>
                   <span class="roll-secondary" id="roll-secondary"></span>
@@ -212,16 +212,6 @@
                 </summary>
                 <fieldset class="rules-fieldset" id="rules-fieldset">
                   <legend class="sr-only">More rules</legend>
-                  <label class="select-row" for="opt-turn-timer">
-                    <span>Time per turn</span>
-                    <select id="opt-turn-timer" name="turn-timer" class="rule-select">
-                      <option value="10">10 seconds</option>
-                      <option value="15">15 seconds</option>
-                      <option value="20" selected>20 seconds</option>
-                      <option value="30">30 seconds</option>
-                      <option value="0">No limit</option>
-                    </select>
-                  </label>
                   <label class="toggle-row" for="opt-triple-six">
                     <input type="checkbox" id="opt-triple-six" checked />
                     <span>Three 6s in a row lose the turn</span>
@@ -362,6 +352,16 @@
               <option value="3">Green top-left</option>
             </select>
           </label>
+          <label class="select-row" for="opt-turn-timer">
+            <span>Turn timer</span>
+            <select id="opt-turn-timer" name="turn-timer" class="rule-select">
+              <option value="10" selected>10 seconds</option>
+              <option value="15">15 seconds</option>
+              <option value="20">20 seconds</option>
+              <option value="30">30 seconds</option>
+              <option value="0">No limit</option>
+            </select>
+          </label>
         </div>
 
         <div class="settings-section">
@@ -455,6 +455,6 @@
 
     <div class="sr-only" id="live-announcer" aria-live="polite" aria-atomic="true"></div>
 
-    <script type="module" src="./js/app.js?v=20261220o"></script>
+    <script type="module" src="./js/app.js?v=20261220p"></script>
   </body>
 </html>

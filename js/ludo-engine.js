@@ -189,7 +189,7 @@ export const DEFAULT_RULES = {
   autoMoveSingle: true,
   captureBonus: true,
   finishBonus: true,
-  turnTimerSec: 20, // 0 = off, or 10 / 15 / 20 / 30
+  turnTimerSec: 10, // 0 = off, or 10 / 15 / 20 / 30
   diceMode: 'lively',
   matchFormat: 'classic',
   captureToHome: false,

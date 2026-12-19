@@ -27,10 +27,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220o';
-import { createBoardRenderer } from './ui-board.js?v=20261220o';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220o';
-import { createSoundEngine } from './sound.js?v=20261220o';
+} from './ludo-engine.js?v=20261220p';
+import { createBoardRenderer } from './ui-board.js?v=20261220p';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220p';
+import { createSoundEngine } from './sound.js?v=20261220p';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -2344,6 +2344,7 @@ function renderLobbyPanel() {
   if (dom.rowEnableBots) dom.rowEnableBots.hidden = !isHost;
   if (dom.optEnableBots) dom.optEnableBots.checked = botsOn;
   dom.optTurnTimer.value = String(app.state.rules.turnTimerSec ?? DEFAULT_RULES.turnTimerSec);
+  dom.optTurnTimer.disabled = !isAuthority();
   updateRulesSummaryPill();
 
   const waitingGuests = isHost ? getUnseatedParticipants() : [];
@@ -3569,8 +3570,9 @@ dom.optEnableBots?.addEventListener('change', () => {
 });
 
 dom.optTurnTimer.addEventListener('change', () => {
-  if (!isAuthority() || app.state.phase !== 'lobby') return;
-  app.state.rules.turnTimerSec = Number(dom.optTurnTimer.value) || 0;
+  if (!isAuthority()) return;
+  const val = Number(dom.optTurnTimer.value);
+  app.state.rules.turnTimerSec = [0, 10, 15, 20, 30].includes(val) ? val : DEFAULT_RULES.turnTimerSec;
   app.state.seq += 1;
   saveRulesToStorage();
   updateRulesSummaryPill();
