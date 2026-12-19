@@ -19,7 +19,7 @@ import {
   getRollStakes,
   isHomeUnlocked,
   isTokenShielded,
-} from './ludo-engine.js?v=20261219n';
+} from './ludo-engine.js?v=20261219x';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -133,6 +133,27 @@ function isReducedMotion() {
   return Boolean(
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
   );
+}
+
+const FRAME_STALL_MS = 250;
+
+const isPageHidden = () => Boolean(document.hidden);
+
+/**
+ * Runs `cb(now, stalled)` on the next frame. Browsers stop drawing frames in hidden tabs and
+ * iframes, so a timer steps in with `stalled` set and the caller jumps to its final state.
+ */
+function nextFrame(cb) {
+  let done = false;
+  let timer = null;
+  const run = (stalled) => {
+    if (done) return;
+    done = true;
+    window.clearTimeout(timer);
+    cb(performance.now(), stalled);
+  };
+  timer = window.setTimeout(() => run(true), FRAME_STALL_MS);
+  window.requestAnimationFrame(() => run(false));
 }
 
 export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
@@ -789,7 +810,7 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
     }
   };
 
-  const renderCornerHud = (state, canRoll) => {
+  const renderCornerHud = (state) => {
     cornerLayer.innerHTML = '';
     if (!state || state.phase === 'lobby') return;
 
@@ -799,9 +820,6 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
       saffron: [12, 12],
       sapphire: [3, 12],
     };
-    const isRush = state.rules?.matchFormat === 'rush';
-    const captureGate = Boolean(state.rules?.captureToHome);
-
     for (const color of COLORS) {
       const seat = state.seats[color];
       if (!seat || seat.type === 'empty') continue;
@@ -820,39 +838,9 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
       nameEl.textContent = callbacks.getSeatLabel ? callbacks.getSeatLabel(color) : COLOR_META[color].name;
       pill.appendChild(nameEl);
 
-      if (isRush) {
-        const scoreEl = document.createElement('span');
-        scoreEl.className = 'corner-pill-meta';
-        scoreEl.textContent = `${state.telemetry?.score?.[color] || 0}p`;
-        pill.appendChild(scoreEl);
-      } else if (captureGate && !isHomeUnlocked(state, color)) {
-        const lockEl = document.createElement('span');
-        lockEl.className = 'corner-pill-meta';
-        lockEl.textContent = 'Lock';
-        pill.appendChild(lockEl);
-      }
-
-      if (isCurrent) {
-        const turnEl = document.createElement('span');
-        turnEl.className = 'corner-pill-turn';
-        turnEl.textContent = 'Turn';
-        pill.appendChild(turnEl);
-      }
-
       cornerLayer.appendChild(pill);
     }
 
-    if (canRoll && state.phase === 'playing' && state.turnPhase === 'roll' && !animating && callbacks.onRollClick) {
-      const rollBtn = document.createElement('button');
-      rollBtn.type = 'button';
-      rollBtn.className = `board-roll-btn board-roll-btn--${state.currentColor}`;
-      rollBtn.textContent = 'Roll';
-      rollBtn.setAttribute('aria-label', `${COLOR_META[state.currentColor].name}: tap to roll die`);
-      rollBtn.addEventListener('click', () => {
-        if (!animating) callbacks.onRollClick();
-      });
-      cornerLayer.appendChild(rollBtn);
-    }
   };
 
   const renderStakesAndShields = (state, colorStacks = []) => {
@@ -1130,12 +1118,12 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
   const animateArc = (node, startX, startY, endX, endY, peakLift, endScale, durationMs, token) =>
     new Promise((resolve) => {
       const start = performance.now();
-      const tick = (now) => {
+      const tick = (now, stalled) => {
         if (token !== animToken) {
           resolve();
           return;
         }
-        const t = Math.min(1, (now - start) / durationMs);
+        const t = stalled ? 1 : Math.min(1, (now - start) / durationMs);
         const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
         const x = startX + (endX - startX) * ease;
         const linearY = startY + (endY - startY) * ease;
@@ -1143,35 +1131,35 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
         const sPop = 1 + Math.sin(t * Math.PI) * 0.14;
         setTransform(node, x, linearY - lift, endScale * sPop, endScale * sPop);
         if (t < 1) {
-          window.requestAnimationFrame(tick);
+          nextFrame(tick);
         } else {
           setTransform(node, endX, endY, endScale, endScale);
           resolve();
         }
       };
-      window.requestAnimationFrame(tick);
+      nextFrame(tick);
     });
 
   const squashBounce = (node, x, y, baseScale, token) =>
     new Promise((resolve) => {
       const start = performance.now();
       const dur = 110;
-      const tick = (now) => {
+      const tick = (now, stalled) => {
         if (token !== animToken) {
           resolve();
           return;
         }
-        const t = Math.min(1, (now - start) / dur);
+        const t = stalled ? 1 : Math.min(1, (now - start) / dur);
         const bounce = Math.sin(t * Math.PI);
         setTransform(node, x, y, baseScale * (1 + bounce * 0.15), baseScale * (1 - bounce * 0.13));
         if (t < 1) {
-          window.requestAnimationFrame(tick);
+          nextFrame(tick);
         } else {
           setTransform(node, x, y, baseScale, baseScale);
           resolve();
         }
       };
-      window.requestAnimationFrame(tick);
+      nextFrame(tick);
     });
 
   const cancelAnimation = () => {
@@ -1201,12 +1189,50 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
     cornerLayer.innerHTML = '';
   };
 
+  const animateReturnPath = (node, waypoints, durationMs, token) =>
+    new Promise((resolve) => {
+      if (waypoints.length < 2) {
+        resolve();
+        return;
+      }
+      const startTime = performance.now();
+      const maxIdx = waypoints.length - 1;
+      const tick = (now) => {
+        if (token !== animToken) {
+          resolve();
+          return;
+        }
+        const t = Math.min(1, (now - startTime) / durationMs);
+        // Quick ease-in-out zoom along the exact reverse track cells
+        const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        const scaled = eased * maxIdx;
+        const idx = Math.min(maxIdx - 1, Math.floor(scaled));
+        const frac = scaled - idx;
+        const [x0, y0] = waypoints[idx];
+        const [x1, y1] = waypoints[idx + 1];
+        const x = x0 + (x1 - x0) * frac;
+        const y = y0 + (y1 - y0) * frac;
+        const bob = Math.abs(Math.sin(scaled * Math.PI)) * 0.14;
+        const scale = 0.94;
+        node.setAttribute('transform', `translate(${x.toFixed(3)} ${(y - bob).toFixed(3)}) scale(${scale})`);
+        if (t < 1) {
+          window.requestAnimationFrame(tick);
+        } else {
+          resolve();
+        }
+      };
+      window.requestAnimationFrame(tick);
+    });
+
   const animateMove = async (color, tokenIndex, fromPos, toPos, onStepSound, opts = {}) => {
-    if (isReducedMotion()) {
+    if (isReducedMotion() || isPageHidden()) {
       return true;
     }
 
-    const path = getMovePathCoords(color, tokenIndex, fromPos, toPos).map(([px, py]) => rot(px, py));
+    const path = (opts.direct
+      ? [getTokenGridCoords(color, tokenIndex, toPos)]
+      : getMovePathCoords(color, tokenIndex, fromPos, toPos)
+    ).map(([px, py]) => rot(px, py));
     if (path.length === 0) return true;
 
     const key = `${color}-${tokenIndex}`;
@@ -1269,11 +1295,37 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
       await new Promise((r) => window.setTimeout(r, 70));
       if (myToken !== animToken) return false;
 
+      const capturedFrom = Array.isArray(opts.capturedFrom) ? opts.capturedFrom : [];
+      const attackGlobal = toPos >= 0 && toPos < HOME_COL_START
+        ? (COLOR_META[color].startIndex + toPos) % 52
+        : -1;
       const returnJobs = opts.captured.map((hit) => {
         const vNode = tokenNodes.get(`${hit.color}-${hit.tokenIndex}`);
         if (!vNode) return Promise.resolve();
         tokensLayer.appendChild(vNode);
+        const rec = capturedFrom.find(
+          (item) => item && item.color === hit.color && item.tokenIndex === hit.tokenIndex
+        );
+        const victimStartPos = rec && typeof rec.fromPos === 'number'
+          ? rec.fromPos
+          : attackGlobal >= 0
+            ? (attackGlobal - COLOR_META[hit.color].startIndex + 52) % 52
+            : -1;
         const [hx, hy] = rot(...getTokenGridCoords(hit.color, hit.tokenIndex, -1));
+        if (victimStartPos >= 0 && victimStartPos < HOME_COL_START) {
+          const waypoints = [];
+          for (let p = victimStartPos; p >= 0; p -= 1) {
+            waypoints.push(rot(...getTokenGridCoords(hit.color, hit.tokenIndex, p)));
+          }
+          const trackDur = Math.max(220, Math.min(620, Math.round(victimStartPos * 16)));
+          const [sx, sy] = waypoints[waypoints.length - 1];
+          const run = waypoints.length >= 2
+            ? animateReturnPath(vNode, waypoints, trackDur, myToken)
+            : Promise.resolve();
+          return run
+            .then(() => (myToken === animToken ? animateArc(vNode, sx, sy, hx, hy + 0.16, 0.55, 0.84, 150, myToken) : null))
+            .then(() => (myToken === animToken ? squashBounce(vNode, hx, hy + 0.16, 0.84, myToken) : null));
+        }
         return animateArc(vNode, endX, endY, hx, hy + 0.16, 1.15, 0.84, 260, myToken).then(() =>
           squashBounce(vNode, hx, hy + 0.16, 0.84, myToken)
         );

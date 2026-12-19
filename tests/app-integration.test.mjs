@@ -432,15 +432,13 @@ test('Free4Talk 2-3 player lobby removes default bots while preserving manual an
   assert.equal(synced.seats.saffron.type, 'empty', 'Disabling bots must clear bot seats back to empty');
 });
 
-test('Board renderer corner HUD, tap-to-roll button, and stacked token badges', () => {
+test('Board renderer corner labels and stacked token badges', () => {
   installDomGlobals();
   const container = createMockNode('div');
-  let rolled = 0;
   const board = createBoardRenderer(
     container,
     () => {},
     {
-      onRollClick: () => { rolled += 1; },
       getSeatLabel: (c) => (c === 'ruby' ? 'You' : 'Bot'),
     }
   );
@@ -449,15 +447,13 @@ test('Board renderer corner HUD, tap-to-roll button, and stacked token badges', 
   state.rules.matchFormat = 'rush';
   state = startGame(state).state;
 
-  // Turn phase roll: tap-to-roll button and corner pills appear in cornerLayer.
-  board.render(state, [], true, { canRoll: true });
+  // Corner labels only. The single Roll button lives in the turn card, never on the board.
+  board.render(state, [], true);
   const stage = container.children[0];
   const cornerLayer = stage.children[5];
   assert.equal(cornerLayer.getAttribute('class') ?? cornerLayer.className, 'board-corner-layer');
-  const rollBtns = cornerLayer.children.filter((n) => n.tagName === 'BUTTON');
-  assert.equal(rollBtns.length, 1);
-  rollBtns[0].dispatchEvent('click');
-  assert.equal(rolled, 1);
+  assert.equal(cornerLayer.children.filter((n) => n.tagName === 'BUTTON').length, 0);
+  assert.ok(cornerLayer.children.length >= 2);
 
   // Two legal tokens on the same square fan out with distinct numbered badges and an x2 stack tag.
   state.tokens.ruby = [8, 8, -1, -1];
@@ -467,7 +463,7 @@ test('Board renderer corner HUD, tap-to-roll button, and stacked token badges', 
     { tokenIndex: 0, fromPos: 8, toPos: 10, entersPlay: false, finishes: false, captures: [] },
     { tokenIndex: 1, fromPos: 8, toPos: 10, entersPlay: false, finishes: false, captures: [] },
   ];
-  board.render(state, legal, true, { canRoll: false });
+  board.render(state, legal, true);
   const overlay = stage.children[1];
   assert.equal(overlay.children.length, 2);
   assert.notEqual(overlay.children[0].style.left, overlay.children[1].style.left);
@@ -779,87 +775,7 @@ test('Host can reclaim own seat from bot and deferred guest roll executes after 
   globalThis.document.getElementById('btn-confirm-lobby-yes').dispatchEvent('click');
 });
 
-test('Local standalone 2-step lobby hides bots in Play with Friends flow', async () => {
-  const { win } = installDomGlobals({ embedded: false });
-
-  const byId = new Map();
-  const makeAppNode = (tag, ns = null) => {
-    const node = createMockNode(tag, ns);
-    node.options = [];
-    node.open = false;
-    node.disabled = false;
-    node.hidden = false;
-    node.checked = false;
-    node.value = '';
-    node.focus = () => {};
-    node.scrollTo = () => {};
-    node.close = () => { node.open = false; };
-    node.showModal = () => { node.open = true; };
-    node.prepend = (child) => { node.children.unshift(child); child.parentElement = node; return child; };
-    node.insertBefore = (child, ref) => {
-      const refIdx = ref ? node.children.indexOf(ref) : -1;
-      if (refIdx === -1) node.children.push(child);
-      else node.children.splice(refIdx, 0, child);
-      child.parentElement = node;
-      return child;
-    };
-    node.replaceChild = (next, prev) => {
-      const idx = node.children.indexOf(prev);
-      if (idx !== -1) node.children[idx] = next;
-      return prev;
-    };
-    node.add = (opt) => { node.options.push(opt); node.children.push(opt); };
-    node.querySelectorAll = () => [];
-    node.querySelector = () => null;
-    let currentId = '';
-    Object.defineProperty(node, 'id', {
-      get() { return currentId; },
-      set(val) { currentId = String(val); if (currentId) byId.set(currentId, node); },
-    });
-    return node;
-  };
-
-  globalThis.Option = class { constructor(t, v) { this.text = t; this.value = v; } };
-  globalThis.document.createElement = (tag) => makeAppNode(tag);
-  globalThis.document.createElementNS = (ns, tag) => makeAppNode(tag, ns);
-  globalThis.document.documentElement = makeAppNode('html');
-  globalThis.document.body = makeAppNode('body');
-  globalThis.document.getElementById = (id) => {
-    if (!byId.has(id)) {
-      const el = makeAppNode('div');
-      el.id = id;
-    }
-    return byId.get(id);
-  };
-  win.scrollTo = () => {};
-  win.setInterval = globalThis.setInterval.bind(globalThis);
-  win.clearInterval = globalThis.clearInterval.bind(globalThis);
-
-  await import('../js/app.js?t=local-2step');
-
-  const modeStep = globalThis.document.getElementById('lobby-mode-step');
-  const setupStep = globalThis.document.getElementById('lobby-setup-step');
-  assert.equal(modeStep.hidden, false, 'Local lobby must open on Step 1 mode selector');
-  assert.equal(setupStep.hidden, true, 'Setup step must be hidden until user picks a mode');
-
-  // Step 1 -> Play with Friends -> Step 2 shows Play/Off only (zero Bot buttons).
-  globalThis.document.getElementById('btn-choose-pass').dispatchEvent('click');
-  assert.equal(modeStep.hidden, true);
-  assert.equal(setupStep.hidden, false);
-
-  const collectTexts = (n) => [n.textContent, ...n.children.flatMap(collectTexts)];
-  const seatTexts = collectTexts(globalThis.document.getElementById('lobby-seats'));
-  assert.ok(seatTexts.includes('Play'), 'Friends setup must render Play toggles');
-  assert.ok(seatTexts.includes('Off'), 'Friends setup must render Off toggles');
-  assert.ok(!seatTexts.includes('Bot'), 'Friends setup must not show any Bot option');
-
-  // Back button returns to Step 1 mode picker.
-  globalThis.document.getElementById('btn-lobby-back').dispatchEvent('click');
-  assert.equal(modeStep.hidden, false);
-  assert.equal(setupStep.hidden, true);
-});
-
-test('POV bottom-left board orientation, You (Host) dropdown label, and bottom player strip', async () => {
+test('POV bottom-left board orientation and You (Host) dropdown label', async () => {
   const { win, parentWin } = installDomGlobals({
     hostname: 'localhost',
     origin: 'http://localhost:8080',
@@ -929,11 +845,6 @@ test('POV bottom-left board orientation, You (Host) dropdown label, and bottom p
 
   // Host sits in Ruby -> POV rotation must be 3 (Ruby placed at bottom-left).
   assert.equal(globalThis.document.getElementById('lobby-seats').dataset.povRot, '3');
-
-  // Bottom players bar renders active seats.
-  const bottomBar = globalThis.document.getElementById('bottom-players-bar');
-  assert.equal(bottomBar.hidden, false);
-  assert.ok(bottomBar.children.length >= 1);
 
   // Moving host to Green (emerald) rotates POV to 2 (Green placed at bottom-left).
   const emeraldSelect = globalThis.document.getElementById('seat-select-emerald');

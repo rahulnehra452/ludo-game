@@ -10,9 +10,10 @@ A colorful, lacquered-tabletop Ludo game built specifically for the Free4Talk Ex
 - Host-authoritative turn validation using `event.data.from` (never trusting sender IDs inside payloads).
 - Automatic audio muting whenever Free4Talk sends `DISPLAY_MODE: "MINIMIZED"`.
 - Uses Free4Talk profile iframes (`external-app-client.html`) for participant names and avatars with zero personal data collection, no login, and no monetization.
-- Graceful fallback to Local Preview (pass-and-play or bots) when opened directly outside Free4Talk, and graceful host-disconnect recovery if the room host closes the app.
+- Online only: opened outside a Free4Talk room it explains where to play, and it keeps retrying when a room is slow to answer. Guests see a waiting screen if the host closes the app.
+- One fixed clock per turn (20s by default) that never pauses. Players who disconnect get 20 seconds to return, then their turns are skipped until they do; the host can remove them.
 - Bundled CC0 1.0 Public Domain sound effects (`assets/sounds/`) from Kenney's Casino Audio and Music Jingles packs (dice shake, dice throw, piece hops, capture knock, chimes, victory fanfare) with Web Audio fallback and automatic muting when `DISPLAY_MODE` is `MINIMIZED`.
-- Tumbling dice anticipation (~730ms), configurable turn countdown timer (`Off` / `15s` / `20s` / `30s`) with auto-roll/auto-move, parabolic hop physics with squash-and-stretch, capture hitstop + return-to-yard arc, board callout banners, safe-star shimmer, and home/victory confetti bursts.
+- Tumbling dice anticipation (~730ms), configurable turn countdown timer (`Off` / `10s` / `15s` / `20s` / `30s`) with auto-roll/auto-move, parabolic hop physics with squash-and-stretch, capture hitstop + return-to-yard arc, board callout banners, safe-star shimmer, and home/victory confetti bursts.
 - Full keyboard support (`Space` or `R` to roll, `Tab`/`Enter` or `1` to `4` to move, `Escape` to close dialogs) and `prefers-reduced-motion` support.
 
 ## Free4Talk Publishing Metadata
@@ -30,11 +31,12 @@ A colorful, lacquered-tabletop Ludo game built specifically for the Free4Talk Ex
 - `styles.css`: Design tokens, Daylight and Evening themes, responsive layouts (mobile, tablet, desktop, minimized).
 - `js/ludo-engine.js`: Pure deterministic Ludo rules engine and bot AI.
 - `js/ui-board.js`: 15 x 15 SVG lacquered board renderer and accessible token controls.
-- `js/free4talk.js`: Free4Talk `postMessage` bridge and standalone preview detector.
+- `js/free4talk.js`: Free4Talk `postMessage` bridge and connection status.
 - `js/sound.js`: Synthesized Web Audio effects with automatic minimize muting.
 - `js/app.js`: Game state controller, OWNER sync, lobby UI, and dialogs.
 - `dev-harness.html`: Local developer tool for testing Owner + Guest multiplayer sync side by side (optional, not linked from `index.html`).
 - `tests/ludo-engine.test.mjs`: Node.js unit test suite for geometry, rules, captures, safe squares, exact home, triple-6 forfeit, and 20 simulated full bot games.
+- `tests/app-integration.test.mjs`, `tests/online-match.test.mjs`, `tests/presence.test.mjs`: UI, sync, turn clock, disconnect and rematch tests.
 
 ## Local Testing
 
@@ -46,7 +48,7 @@ A colorful, lacquered-tabletop Ludo game built specifically for the Free4Talk Ex
    ```bash
    python3 -m http.server 8080
    ```
-3. Open `http://localhost:8080/index.html` for Local Preview, or `http://localhost:8080/dev-harness.html` to test simulated Free4Talk Owner and Guest clients side by side.
+3. Open `http://localhost:8080/dev-harness.html` to test simulated Free4Talk Owner and Guest clients side by side.
 
 ## Deploying to Free4Talk
 

@@ -160,7 +160,7 @@ export const FINISH_POS = 56;
 export const HOME_COL_START = 51;
 export const TOKENS_PER_PLAYER = 4;
 
-export const DICE_MODES = ['bag', 'fair', 'director'];
+export const DICE_MODES = ['lively', 'bag', 'fair', 'director'];
 export const MATCH_FORMATS = ['classic', 'open', 'sprint', 'rush'];
 export const BOT_STYLES = ['hunter', 'sprinter', 'guardian'];
 export const RUSH_DURATION_SEC = 300;
@@ -172,10 +172,10 @@ export const DICE_MODE_LABELS = {
 };
 
 export const MATCH_FORMAT_LABELS = {
-  classic: 'Classic (4 tokens)',
-  open: 'Fast Start (1 out)',
-  sprint: 'Sprint (2 tokens)',
-  rush: '5m Rush (Score)',
+  classic: 'Classic',
+  open: 'Fast start',
+  sprint: 'Sprint',
+  rush: '5-minute',
 };
 
 export const BOT_STYLE_LABELS = {
@@ -189,8 +189,8 @@ export const DEFAULT_RULES = {
   autoMoveSingle: true,
   captureBonus: true,
   finishBonus: true,
-  turnTimerSec: 10, // 0 = off, or 10 / 15 / 20 / 30
-  diceMode: 'bag',
+  turnTimerSec: 20, // 0 = off, or 10 / 15 / 20 / 30
+  diceMode: 'lively',
   matchFormat: 'classic',
   captureToHome: false,
   chargeEnabled: false,
@@ -567,6 +567,24 @@ export function getMovePathCoords(color, tokenIndex, fromPos, toPos) {
   return steps;
 }
 
+/**
+ * Splits a completed move into the animations that show it: the dice move itself,
+ * then any Mystery displacement. `direct` legs jump straight to the target square.
+ */
+export function getMoveLegs(move) {
+  const captured = move.captured || [];
+  const landPos = move.landPos ?? move.toPos;
+  if (landPos === move.toPos) {
+    return [{ fromPos: move.fromPos, toPos: move.toPos, direct: Boolean(move.greedSlip), captured }];
+  }
+  const extraCount = move.mystery?.extraCaptures?.length || 0;
+  const split = captured.length - extraCount;
+  return [
+    { fromPos: move.fromPos, toPos: landPos, direct: false, captured: captured.slice(0, split) },
+    { fromPos: landPos, toPos: move.toPos, direct: move.mystery?.kind !== 'turbo', captured: captured.slice(split) },
+  ];
+}
+
 export function createLobbyState(ownerId = 'local-owner') {
   return {
     phase: 'lobby', // 'lobby' | 'playing' | 'finished'
@@ -644,8 +662,10 @@ function getRankOrderByProgress(state) {
 function updateLeaderAndRanks(state) {
   const ranked = getRankOrderByProgress(state);
   if (ranked.length === 0) return false;
-  const top = ranked[0];
   const prevLeader = state.telemetry.leaderColor;
+  const prevEntry = ranked.find((e) => e.color === prevLeader);
+  // Drawing level is not a lead change: the previous leader keeps the lead until passed.
+  const top = prevEntry && prevEntry.prog >= ranked[0].prog ? prevEntry : ranked[0];
   let leadChanged = false;
   if (top.prog > 0) {
     if (prevLeader !== null && prevLeader !== top.color) {
@@ -727,12 +747,10 @@ export function startGame(state, rng = null) {
     }
   }
   next.telemetry.stakes = getRollStakes(next, next.currentColor);
-  const formatLabel = MATCH_FORMAT_LABELS[next.rules.matchFormat] || 'Classic';
-  const diceLabel = DICE_MODE_LABELS[next.rules.diceMode] || 'Smooth Bag';
   next.lastEvent = {
     type: 'game_start',
     color: next.currentColor,
-    message: `${COLOR_META[next.currentColor].name} starts (${formatLabel}, ${diceLabel}).`,
+    message: `${COLOR_META[next.currentColor].name} goes first.`,
   };
   next.seq += 1;
   return { state: next, error: null };
@@ -1028,6 +1046,8 @@ function advanceTurn(next, color) {
   next.telemetry.captureStreak[color] = 0;
   next.turnPhase = 'roll';
   next.currentColor = nextActiveColor(next, color);
+  // A Mystery Shield lasts until its owner's next turn starts, including their own bonus rolls.
+  next.tempShields[next.currentColor] = [];
 }
 
 function pickWeightedFace(weights, rng) {
@@ -1042,7 +1062,7 @@ function pickWeightedFace(weights, rng) {
   return 6;
 }
 
-function drawFromSmoothBag(next, color, rand) {
+function refillBag(next, color, rand) {
   if (!next.diceBags) next.diceBags = createFreshDiceBags(rand);
   if (!Array.isArray(next.diceBags[color]) || next.diceBags[color].length === 0) {
     next.diceBags[color] = shuffleInPlace([1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6], rand);
@@ -1050,17 +1070,84 @@ function drawFromSmoothBag(next, color, rand) {
     next.diceBags[color].push(1, 2, 3, 4, 5, 6);
     shuffleInPlace(next.diceBags[color], rand);
   }
-  return next.diceBags[color].pop();
+  return next.diceBags[color];
+}
+
+function drawFromSmoothBag(next, color, rand) {
+  return refillBag(next, color, rand).pop();
+}
+
+/**
+ * How strongly lively dice lean toward each kind of roll (1 = plain chance).
+ * Tuned by simulation: raising catchLeader or rewarding every capture makes matches much longer.
+ */
+const LIVELY = {
+  wasted: 0.4,
+  catchLeader: 0.6,
+  reachHome: 1,
+  leaveYard: 0.5,
+  doubleSix: 2.5,
+  safeJump: 0.65,
+  homeEntry: 0.8,
+  bigJump: 0.55,
+};
+
+function getLeaderColor(state) {
+  const ranked = getRankOrderByProgress(state).filter((e) => e.rankIdx === -1);
+  if (state.rules?.matchFormat !== 'rush') return ranked[0]?.color;
+  const score = (e) => state.telemetry?.score?.[e.color] || 0;
+  return ranked.reduce((best, e) => (!best || score(e) > score(best) ? e : best), null)?.color;
+}
+
+/**
+ * Draws from the player's own set, so everyone still gets the same share of each number.
+ * Only the order leans toward rolls that do something. The same weights apply to every player.
+ */
+function drawLively(next, color, rand) {
+  const bag = refillBag(next, color, rand);
+  const inYard = allActiveTokensInYard(next, color);
+  const leader = getLeaderColor(next);
+  const trailingGap = leader ? Math.max(0, getPlayerProgress(next, leader) - getPlayerProgress(next, color)) : 0;
+  // Independent per-roll gates keep excitement moments unpredictable and never guessable.
+  const doubleSixSpark = next.consecutiveSixes === 1 && rand() < 0.65;
+  const jumpSpark = color !== leader && rand() < 0.5;
+  const weights = [1, 2, 3, 4, 5, 6].map((face) => {
+    if (face === 6 && next.consecutiveSixes >= 2) return next.rules?.tripleSixForfeit ? LIVELY.wasted : 1;
+    const moves = getLegalMoves(next, color, face);
+    if (moves.length === 0) return LIVELY.wasted;
+    let weight = 1;
+    if (inYard) weight += LIVELY.leaveYard;
+    if (moves.some((m) => m.finishes)) weight += LIVELY.reachHome;
+    if (color !== leader && moves.some((m) => m.captures.some((hit) => hit.color === leader))) {
+      weight += LIVELY.catchLeader;
+    }
+    if (face === 6 && doubleSixSpark) {
+      weight += LIVELY.doubleSix;
+    }
+    if (jumpSpark) {
+      const hitsStar = moves.some((m) => {
+        const g = getGlobalTrackIndex(color, m.toPos);
+        return g !== null && STAR_TRACK_INDICES.has(g);
+      });
+      const entersHome = moves.some((m) => m.fromPos < HOME_COL_START && m.toPos >= HOME_COL_START);
+      if (hitsStar) weight += LIVELY.safeJump;
+      if (entersHome) weight += LIVELY.homeEntry;
+      if (trailingGap >= 20 && face >= 5) weight += LIVELY.bigJump;
+    }
+    return weight;
+  });
+  let roll = rand() * bag.reduce((sum, face) => sum + weights[face - 1], 0);
+  let idx = 0;
+  while (idx < bag.length - 1) {
+    roll -= weights[bag[idx] - 1];
+    if (roll < 0) break;
+    idx += 1;
+  }
+  return bag.splice(idx, 1)[0];
 }
 
 function consumeFaceFromBag(next, color, face, rand) {
-  if (!next.diceBags) next.diceBags = createFreshDiceBags(rand);
-  if (!Array.isArray(next.diceBags[color]) || next.diceBags[color].length === 0) {
-    next.diceBags[color] = shuffleInPlace([1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6], rand);
-  } else if (next.diceBags[color].length <= 3) {
-    next.diceBags[color].push(1, 2, 3, 4, 5, 6);
-    shuffleInPlace(next.diceBags[color], rand);
-  }
+  refillBag(next, color, rand);
   const idx = next.diceBags[color].indexOf(face);
   if (idx !== -1) {
     next.diceBags[color].splice(idx, 1);
@@ -1070,11 +1157,13 @@ function consumeFaceFromBag(next, color, face, rand) {
 
 function drawDieValue(next, color, rng = null) {
   const rand = rng || Math.random;
-  const mode = next.rules?.diceMode || 'bag';
+  const mode = next.rules?.diceMode || DEFAULT_RULES.diceMode;
 
   if (mode === 'fair') {
     return Math.floor(rand() * 6) + 1;
   }
+
+  if (mode === 'lively') return drawLively(next, color, rand);
 
   if (mode === 'bag') {
     return drawFromSmoothBag(next, color, rand);
@@ -1307,11 +1396,6 @@ function applyRollInternal(state, rollValue, rng = null, fromChoice = false) {
   const name = COLOR_META[color].name;
   const preStakes = getRollStakes(next, color);
 
-  // Shield granted by a Mystery Tile lasts 1 full round until this player's next turn starts.
-  if (next.consecutiveSixes === 0 && next.tempShields?.[color]?.length) {
-    next.tempShields[color] = [];
-  }
-
   const value =
     typeof rollValue === 'number' && rollValue >= 1 && rollValue <= 6
       ? Math.floor(rollValue)
@@ -1450,15 +1534,17 @@ function applyRollInternal(state, rollValue, rng = null, fromChoice = false) {
         : `${name} rolled ${value} (missed capturing ${COLOR_META[nearMiss.targetColor].name} by 1).`;
     if (chargeReadyNearMiss) message += ' Focus Roll charged!';
   }
+  const isDoubleSix = sixCount === 2;
   const event = {
     type: 'rolled',
     color,
     dice: value,
+    doubleSix: isDoubleSix,
     suspense: preStakes.level,
     nearMiss,
     chargeReady: chargeReadyNearMiss,
     legalTokenIndices: legal.map((m) => m.tokenIndex),
-    message,
+    message: isDoubleSix ? `${message} Double 6!` : message,
   };
   next.bountyTarget = computeBountyTarget(next);
   next.lastEvent = event;
@@ -1466,7 +1552,54 @@ function applyRollInternal(state, rollValue, rng = null, fromChoice = false) {
   return { state: next, error: null, event };
 }
 
-function resolveMysteryLanding(next, color, tokenIndex, gIdx, scoreMult, rng) {
+/**
+ * Sends a captured token back to its yard and applies every consequence: score,
+ * revenge and nemesis tracking, bounty payout, victim charge, and director pacing.
+ */
+function recordCapture(next, color, hit, scoreMult, bounty, log) {
+  const { telemetry, director } = next;
+  const addScore = (points) => {
+    telemetry.score[color] = (telemetry.score[color] || 0) + points * scoreMult;
+  };
+  const lostPos = next.tokens[hit.color][hit.tokenIndex];
+  log.captured.push(hit);
+  log.capturedFrom.push({ color: hit.color, tokenIndex: hit.tokenIndex, fromPos: lostPos });
+
+  if (!telemetry.biggestHeartbreak || lostPos > telemetry.biggestHeartbreak.lostPos) {
+    telemetry.biggestHeartbreak = { attacker: color, victim: hit.color, lostPos };
+  }
+  if (telemetry.lastCapturer[color] === hit.color) {
+    log.isRevenge = true;
+    telemetry.lastCapturer[color] = null;
+  }
+  telemetry.lastCapturer[hit.color] = color;
+  telemetry.nemesis[color][hit.color] = (telemetry.nemesis[color][hit.color] || 0) + 1;
+
+  next.tokens[hit.color][hit.tokenIndex] = -1;
+  next.capturesCount[color] = (next.capturesCount[color] || 0) + 1;
+  addScore(15);
+
+  if (bounty && bounty.color === hit.color && bounty.tokenIndex === hit.tokenIndex) {
+    log.bountyClaimed = true;
+    telemetry.bountiesClaimed[color] = (telemetry.bountiesClaimed[color] || 0) + 1;
+    addScore(30);
+    const yardIdx = next.tokens[color].slice(0, getFormatTokenCount(next)).indexOf(-1);
+    if (yardIdx !== -1 && !isTargetBlockaded(next, color, 0)) {
+      next.tokens[color][yardIdx] = 0;
+      log.bountyJailbreakToken = yardIdx;
+      addScore(1);
+    } else {
+      awardCharge(next, color, 2);
+    }
+  }
+  if (awardCharge(next, hit.color, 1)) log.chargeReadyVictim = true;
+  if (lostPos >= 35) {
+    director.cooldownTurns = Math.max(director.cooldownTurns, next.turnOrder.length * 2);
+    director.tension = Math.max(0, (director.tension || 0) - 35);
+  }
+}
+
+function resolveMysteryLanding(next, color, tokenIndex, gIdx, scoreMult, bounty, captureLog, rng) {
   const tileIdx = Array.isArray(next.mysteryTiles)
     ? next.mysteryTiles.findIndex((t) => t.globalIdx === gIdx)
     : -1;
@@ -1510,7 +1643,6 @@ function resolveMysteryLanding(next, color, tokenIndex, gIdx, scoreMult, rng) {
     jailbreakToken: -1,
     swapTarget: null,
     extraCaptures: [],
-    extraCapturedFrom: [],
     message: '',
   };
 
@@ -1533,13 +1665,8 @@ function resolveMysteryLanding(next, color, tokenIndex, gIdx, scoreMult, rng) {
     result.extraToPos = targetP;
     const caps = getCaptureTargets(next, color, targetP);
     for (const hit of caps) {
-      const lostPos = next.tokens[hit.color][hit.tokenIndex];
       result.extraCaptures.push(hit);
-      result.extraCapturedFrom.push({ color: hit.color, tokenIndex: hit.tokenIndex, fromPos: lostPos });
-      next.tokens[hit.color][hit.tokenIndex] = -1;
-      next.capturesCount[color] = (next.capturesCount[color] || 0) + 1;
-      next.telemetry.score[color] = (next.telemetry.score[color] || 0) + 15 * scoreMult;
-      awardCharge(next, hit.color, 1);
+      recordCapture(next, color, hit, scoreMult, bounty, captureLog);
     }
     result.message = caps.length > 0
       ? `${myName} hit Mystery Turbo +3 and captured!`
@@ -1547,6 +1674,7 @@ function resolveMysteryLanding(next, color, tokenIndex, gIdx, scoreMult, rng) {
   };
 
   if (kind === 'swap') {
+    const myPos = next.tokens[color][tokenIndex];
     let bestOpp = null;
     for (const other of activeSeatColors(next)) {
       if (other === color || areTeammates(next, color, other) || next.rankings?.includes(other)) continue;
@@ -1556,15 +1684,17 @@ function resolveMysteryLanding(next, color, tokenIndex, gIdx, scoreMult, rng) {
         const oG = getGlobalTrackIndex(other, oPos);
         if (oG === null || SAFE_TRACK_INDICES.has(oG)) continue;
         if (isTokenShielded(next, other, i)) continue;
+        // Both tokens must stay on the outer track, and opening a tile never swaps you backwards.
+        const myNewPos = (oG - COLOR_META[color].startIndex + 52) % 52;
+        const oppNewPos = (gIdx - COLOR_META[other].startIndex + 52) % 52;
+        if (myNewPos <= myPos || myNewPos >= HOME_COL_START || oppNewPos >= HOME_COL_START) continue;
         if (!bestOpp || oPos > bestOpp.pos) {
-          bestOpp = { color: other, tokenIndex: i, pos: oPos, globalIdx: oG };
+          bestOpp = { color: other, tokenIndex: i, pos: oPos, myNewPos, oppNewPos };
         }
       }
     }
-    const myPos = next.tokens[color][tokenIndex];
-    if (bestOpp && myPos >= 0 && myPos < HOME_COL_START && gIdx !== bestOpp.globalIdx) {
-      const myNewPos = (bestOpp.globalIdx - COLOR_META[color].startIndex + 52) % 52;
-      const oppNewPos = (gIdx - COLOR_META[bestOpp.color].startIndex + 52) % 52;
+    if (bestOpp) {
+      const { myNewPos, oppNewPos } = bestOpp;
       next.tokens[color][tokenIndex] = myNewPos;
       next.tokens[bestOpp.color][bestOpp.tokenIndex] = oppNewPos;
       result.extraFromPos = myPos;
@@ -1626,6 +1756,36 @@ function resolveMysteryLanding(next, color, tokenIndex, gIdx, scoreMult, rng) {
   return result;
 }
 
+/** Final Rush order: most points first, with 2v2 partners always ranked together. */
+function rankRushByScore(state) {
+  const score = (c) => state.telemetry.score[c] || 0;
+  const caps = (c) => state.capturesCount[c] || 0;
+  const players = state.turnOrder.map((c) => [score(c), getPlayerProgress(state, c), caps(c), c]);
+  const compare = (a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2];
+  if (!state.rules?.teamMode) return players.sort(compare).map((p) => p[3]);
+
+  const teams = [];
+  for (const p of players) {
+    const team = teams.find((t) => t.members[0][3] === TEAM_PARTNER[p[3]]);
+    if (team) {
+      team.members.push(p);
+      for (let i = 0; i < 3; i += 1) team[i] += p[i];
+    } else {
+      teams.push({ 0: p[0], 1: p[1], 2: p[2], members: [p] });
+    }
+  }
+  return teams.sort(compare).flatMap((t) => t.members.sort(compare).map((p) => p[3]));
+}
+
+function describeRushResult(state) {
+  const [winner] = state.rankings;
+  const partner = state.rules?.teamMode ? TEAM_PARTNER[winner] : null;
+  const score = (c) => state.telemetry.score[c] || 0;
+  return partner
+    ? `${COLOR_META[winner].name} & ${COLOR_META[partner].name} win with ${score(winner) + score(partner)} points.`
+    : `${COLOR_META[winner].name} wins with ${score(winner)} points.`;
+}
+
 export function applyMove(state, tokenIndex, rng = null) {
   if (state.phase !== 'playing' || state.turnPhase !== 'move' || !state.dice) {
     return { state, error: 'Cannot move right now.', event: null };
@@ -1655,72 +1815,34 @@ export function applyMove(state, tokenIndex, rng = null) {
   next.tokens[color][tokenIndex] = chosen.toPos;
   next.telemetry.score[color] = (next.telemetry.score[color] || 0) + stepsMoved * scoreMult;
 
-  const capturedNames = [];
-  let isRevenge = false;
-  let chargeReadyVictim = false;
-  let bountyClaimed = false;
-  let bountyJailbreakToken = -1;
-  const victimPrevPositions = [];
+  const captureLog = {
+    captured: [],
+    capturedFrom: [],
+    isRevenge: false,
+    bountyClaimed: false,
+    bountyJailbreakToken: -1,
+    chargeReadyVictim: false,
+  };
 
   if (chosen.captures.length > 0) {
     for (const hit of chosen.captures) {
-      const lostPos = next.tokens[hit.color][hit.tokenIndex];
-      victimPrevPositions.push({ color: hit.color, tokenIndex: hit.tokenIndex, fromPos: lostPos });
-      if (!next.telemetry.biggestHeartbreak || lostPos > next.telemetry.biggestHeartbreak.lostPos) {
-        next.telemetry.biggestHeartbreak = {
-          attacker: color,
-          victim: hit.color,
-          lostPos,
-        };
-      }
-      if (next.telemetry.lastCapturer[color] === hit.color) {
-        isRevenge = true;
-        next.telemetry.lastCapturer[color] = null;
-      }
-      next.telemetry.lastCapturer[hit.color] = color;
-      next.telemetry.nemesis[color][hit.color] = (next.telemetry.nemesis[color][hit.color] || 0) + 1;
-      next.tokens[hit.color][hit.tokenIndex] = -1;
-      next.capturesCount[color] = (next.capturesCount[color] || 0) + 1;
-      next.telemetry.score[color] = (next.telemetry.score[color] || 0) + 15 * scoreMult;
-      if (prevBounty && prevBounty.color === hit.color && prevBounty.tokenIndex === hit.tokenIndex) {
-        bountyClaimed = true;
-        next.telemetry.bountiesClaimed[color] = (next.telemetry.bountiesClaimed[color] || 0) + 1;
-        next.telemetry.score[color] = (next.telemetry.score[color] || 0) + 30 * scoreMult;
-        const limit = getFormatTokenCount(next);
-        let yardIdx = -1;
-        for (let yi = 0; yi < limit; yi += 1) {
-          if (next.tokens[color][yi] === -1) {
-            yardIdx = yi;
-            break;
-          }
-        }
-        if (yardIdx !== -1 && !isTargetBlockaded(next, color, 0)) {
-          next.tokens[color][yardIdx] = 0;
-          bountyJailbreakToken = yardIdx;
-          next.telemetry.score[color] = (next.telemetry.score[color] || 0) + 1 * scoreMult;
-        } else {
-          awardCharge(next, color, 2);
-        }
-      }
-      if (awardCharge(next, hit.color, 1)) {
-        chargeReadyVictim = true;
-      }
-      capturedNames.push(COLOR_META[hit.color].name);
-      if (lostPos >= 35) {
-        next.director.cooldownTurns = Math.max(next.director.cooldownTurns, next.turnOrder.length * 2);
-        next.director.tension = Math.max(0, (next.director.tension || 0) - 35);
-      }
+      recordCapture(next, color, hit, scoreMult, prevBounty, captureLog);
     }
-    next.telemetry.captureStreak[color] = (next.telemetry.captureStreak[color] || 0) + 1;
-    next.director.turnsSinceEvent = 0;
   }
 
   let mysteryEvent = null;
   if (next.rules?.mysteryTilesEnabled && !chosen.finishes && !isPlayerFinished(next, color)) {
     const landG = getGlobalTrackIndex(color, next.tokens[color][tokenIndex]);
     if (landG !== null) {
-      mysteryEvent = resolveMysteryLanding(next, color, tokenIndex, landG, scoreMult, rng);
+      mysteryEvent = resolveMysteryLanding(next, color, tokenIndex, landG, scoreMult, prevBounty, captureLog, rng);
     }
+  }
+
+  const { isRevenge, bountyClaimed, bountyJailbreakToken, chargeReadyVictim } = captureLog;
+  const madeCapture = captureLog.captured.length > 0;
+  if (madeCapture) {
+    next.telemetry.captureStreak[color] = (next.telemetry.captureStreak[color] || 0) + 1;
+    next.director.turnsSinceEvent = 0;
   }
 
   const finishedNow = chosen.finishes || (mysteryEvent && mysteryEvent.extraToPos === FINISH_POS);
@@ -1753,10 +1875,11 @@ export function applyMove(state, tokenIndex, rng = null) {
     color,
     tokenIndex,
     fromPos: chosen.fromPos,
+    landPos: chosen.toPos,
     toPos: next.tokens[color][tokenIndex],
     dice: rolledValue,
-    captured: [...chosen.captures, ...(mysteryEvent?.extraCaptures || [])],
-    capturedFrom: [...victimPrevPositions, ...(mysteryEvent?.extraCapturedFrom || [])],
+    captured: captureLog.captured,
+    capturedFrom: captureLog.capturedFrom,
     finishedToken: finishedNow,
     isRevenge,
     bountyClaimed,
@@ -1776,20 +1899,17 @@ export function applyMove(state, tokenIndex, rng = null) {
     ((playerDone && next.rankings.includes(partner)) || quickWon);
 
   if (quickWon || teamWon || unfinished.length <= 1) {
-    if (teamWon && partner && !next.rankings.includes(partner)) {
-      next.rankings.push(partner);
-    }
-    const remainingUnfinished = next.turnOrder.filter((c) => !next.rankings.includes(c));
-    const remainingSorted = remainingUnfinished
-      .slice()
-      .sort((a, b) =>
-        isRush
-          ? (next.telemetry.score[b] || 0) - (next.telemetry.score[a] || 0) ||
-            getPlayerProgress(next, b) - getPlayerProgress(next, a)
-          : getPlayerProgress(next, b) - getPlayerProgress(next, a)
-      );
-    for (const rem of remainingSorted) {
-      next.rankings.push(rem);
+    const rushByScore = isRush && !quickWon;
+    if (rushByScore) {
+      next.rankings = rankRushByScore(next);
+    } else {
+      const winners = teamWon ? next.rankings.filter((c) => c === color || c === partner) : [];
+      if (teamWon && !winners.includes(partner)) winners.push(partner);
+      const others = next.rankings.filter((c) => !winners.includes(c));
+      const unranked = next.turnOrder
+        .filter((c) => !winners.includes(c) && !others.includes(c))
+        .sort((a, b) => getPlayerProgress(next, b) - getPlayerProgress(next, a));
+      next.rankings = [...winners, ...others, ...unranked];
     }
     next.phase = 'finished';
     next.turnPhase = 'roll';
@@ -1797,7 +1917,7 @@ export function applyMove(state, tokenIndex, rng = null) {
     next.pendingChoice = null;
     next.telemetry.stakes = getRollStakes(next, next.rankings[0]);
     const winner = COLOR_META[next.rankings[0]].name;
-    const partnerName = partner ? COLOR_META[partner].name : '';
+    const winnerPartner = TEAM_PARTNER[next.rankings[0]];
     const event = {
       type: 'match_finished',
       color: next.rankings[0],
@@ -1806,9 +1926,11 @@ export function applyMove(state, tokenIndex, rng = null) {
       leadChanged,
       isRevenge,
       captureStreak,
-      message: teamWon
-        ? `${winner} & ${partnerName} win the 2v2 match.`
-        : `${winner} wins the match.`,
+      message: rushByScore
+        ? describeRushResult(next)
+        : teamWon
+          ? `${winner} & ${COLOR_META[winnerPartner].name} win the 2v2 match.`
+          : `${winner} wins the match.`,
     };
     next.lastEvent = event;
     next.seq += 1;
@@ -1817,13 +1939,15 @@ export function applyMove(state, tokenIndex, rng = null) {
 
   const bonusReasons = [];
   if (rolledValue === 6 && !playerDone) bonusReasons.push('rolled 6');
-  if ((chosen.captures.length > 0 || (mysteryEvent?.extraCaptures?.length || 0) > 0) && next.rules.captureBonus && !playerDone) bonusReasons.push('capture');
+  if (madeCapture && next.rules.captureBonus && !playerDone) bonusReasons.push('capture');
   if (finishedNow && next.rules.finishBonus && !playerDone) bonusReasons.push('home');
   if (mysteryEvent?.bonusRoll && !playerDone) bonusReasons.push('mystery');
 
   const gIdx = getGlobalTrackIndex(color, next.tokens[color][tokenIndex]);
   const landedSafe = gIdx !== null && STAR_TRACK_INDICES.has(gIdx);
 
+  const capturedNames = captureLog.captured.map((hit) => COLOR_META[hit.color].name);
+  const bonusText = bonusReasons.length > 0 ? ' Bonus roll.' : '';
   let eventType = 'moved';
   let summary = `${name} moved ${rolledValue}.`;
   if (playerDone) {
@@ -1832,19 +1956,19 @@ export function applyMove(state, tokenIndex, rng = null) {
   } else if (bountyClaimed) {
     eventType = 'capture';
     summary = bountyJailbreakToken !== -1
-      ? `${name} claimed the Bounty on ${capturedNames.join(' and ')}! Free jailbreak + bonus roll.`
-      : `${name} claimed the Bounty on ${capturedNames.join(' and ')}! Bonus roll.`;
-  } else if (chosen.captures.length > 0) {
+      ? `${name} claimed the Bounty on ${capturedNames.join(' and ')}! Free jailbreak.${bonusText}`
+      : `${name} claimed the Bounty on ${capturedNames.join(' and ')}!${bonusText}`;
+  } else if (madeCapture) {
     eventType = 'capture';
     summary = isRevenge
-      ? `${name} got revenge on ${capturedNames.join(' and ')}. Bonus roll.`
-      : `${name} captured ${capturedNames.join(' and ')}. Bonus roll.`;
+      ? `${name} got revenge on ${capturedNames.join(' and ')}.${bonusText}`
+      : `${name} captured ${capturedNames.join(' and ')}.${bonusText}`;
     if (captureStreak >= 2) {
-      summary = `${name} ${captureStreak}x capture streak on ${capturedNames.join(' and ')}. Bonus roll.`;
+      summary = `${name} ${captureStreak}x capture streak on ${capturedNames.join(' and ')}.${bonusText}`;
     }
   } else if (finishedNow) {
     eventType = 'home';
-    summary = `${name} reached home. Bonus roll.`;
+    summary = `${name} reached home.${bonusText}`;
   } else if (chosen.entersPlay) {
     eventType = 'enter';
     summary = `${name} entered the track. Roll again.`;
@@ -1877,8 +2001,8 @@ export function applyMove(state, tokenIndex, rng = null) {
     color,
     dice: rolledValue,
     bonus: bonusReasons.length > 0 && !playerDone,
-    captured: [...chosen.captures, ...(mysteryEvent?.extraCaptures || [])],
-    capturedFrom: [...victimPrevPositions, ...(mysteryEvent?.extraCapturedFrom || [])],
+    captured: captureLog.captured,
+    capturedFrom: captureLog.capturedFrom,
     landedSafe,
     isRevenge,
     bountyClaimed,
@@ -1894,51 +2018,103 @@ export function applyMove(state, tokenIndex, rng = null) {
   return { state: next, error: null, event };
 }
 
+/** Passes the turn without rolling. Used when the current player is disconnected. */
+export function skipTurn(state) {
+  if (!state || state.phase !== 'playing') {
+    return { state, error: 'Match is not active.', event: null };
+  }
+  const next = cloneState(state);
+  ensureExtendedState(next);
+  const color = next.currentColor;
+  advanceTurn(next, color);
+  next.skipCount = (next.skipCount || 0) + 1;
+  next.telemetry.stakes = getRollStakes(next, next.currentColor);
+  const event = {
+    type: 'timeout_skip',
+    color,
+    message: `${COLOR_META[color].name} is away. Turn skipped.`,
+  };
+  next.lastEvent = event;
+  next.seq += 1;
+  return { state: next, error: null, event };
+}
+
+/**
+ * Takes a player out of a running match. The match ends when one player is left,
+ * or straight away in 2v2, where the opposing team wins.
+ */
+export function removePlayer(state, color) {
+  if (!state || state.phase !== 'playing' || !state.turnOrder.includes(color) || state.rankings.includes(color)) {
+    return { state, error: 'That player is not in the match.', event: null };
+  }
+  const next = cloneState(state);
+  ensureExtendedState(next);
+  if (next.currentColor === color) advanceTurn(next, color);
+  const name = (next.seats[color]?.label && next.seats[color].label.trim()) || COLOR_META[color].name;
+  next.turnOrder = next.turnOrder.filter((c) => c !== color);
+  next.tokens[color] = createFreshTokens('classic')[color];
+  Object.assign(next.seats[color], { type: 'empty', ownerId: null, replacedOwnerId: null, ready: false, label: '' });
+  delete next.seats[color].away;
+
+  const unfinished = next.turnOrder.filter((c) => !next.rankings.includes(c));
+  const partner = next.rules.teamMode ? TEAM_PARTNER[color] : null;
+  let event = { type: 'player_removed', color, message: `${name} was removed from the match.` };
+
+  if (partner || unfinished.length <= 1) {
+    const byProgress = (a, b) => getPlayerProgress(next, b) - getPlayerProgress(next, a);
+    if (partner) {
+      const winners = next.turnOrder.filter((c) => c !== partner).sort(byProgress);
+      next.rankings = [...winners, partner];
+    } else {
+      next.rankings = next.rules.matchFormat === 'rush' ? rankRushByScore(next) : [...next.rankings, ...unfinished];
+    }
+    next.phase = 'finished';
+    next.turnPhase = 'roll';
+    next.dice = null;
+    next.pendingChoice = null;
+    const winnerColor = next.rankings[0];
+    const winner = (next.seats[winnerColor]?.label && next.seats[winnerColor].label.trim()) || COLOR_META[winnerColor].name;
+    const secondColor = next.rankings[1];
+    const second = secondColor
+      ? ((next.seats[secondColor]?.label && next.seats[secondColor].label.trim()) || COLOR_META[secondColor].name)
+      : '';
+    event = {
+      type: 'match_finished',
+      color: winnerColor,
+      rankings: next.rankings,
+      teamWon: Boolean(partner),
+      message: partner
+        ? `${name} left. ${winner} & ${second} win the match.`
+        : `${name} left. ${winner} wins the match.`,
+    };
+  }
+  next.bountyTarget = computeBountyTarget(next);
+  next.telemetry.stakes = getRollStakes(next, next.phase === 'finished' ? next.rankings[0] : next.currentColor);
+  next.lastEvent = event;
+  next.seq += 1;
+  return { state: next, error: null, event };
+}
+
 export function finishRushMatch(state) {
   if (!state || state.phase !== 'playing') {
     return { state, error: 'Match is not active.', event: null };
   }
   const next = cloneState(state);
   ensureExtendedState(next);
-  const teamMode = Boolean(next.rules?.teamMode);
-  const unfinished = next.turnOrder.filter((c) => !next.rankings.includes(c));
-  const getTeamScore = (c) => {
-    const p = TEAM_PARTNER[c];
-    return (next.telemetry.score[c] || 0) + (p ? next.telemetry.score[p] || 0 : 0);
-  };
-  unfinished.sort((a, b) => {
-    if (teamMode) {
-      const tDiff = getTeamScore(b) - getTeamScore(a);
-      if (tDiff !== 0) return tDiff;
-    }
-    const sDiff = (next.telemetry.score[b] || 0) - (next.telemetry.score[a] || 0);
-    if (sDiff !== 0) return sDiff;
-    const pDiff = getPlayerProgress(next, b) - getPlayerProgress(next, a);
-    if (pDiff !== 0) return pDiff;
-    return (next.capturesCount[b] || 0) - (next.capturesCount[a] || 0);
-  });
-  for (const rem of unfinished) {
-    next.rankings.push(rem);
-  }
+  next.rankings = rankRushByScore(next);
   next.phase = 'finished';
   next.turnPhase = 'roll';
   next.dice = null;
   next.pendingChoice = null;
   const winnerColor = next.rankings[0];
   next.telemetry.stakes = getRollStakes(next, winnerColor);
-  const winner = COLOR_META[winnerColor].name;
-  const partner = TEAM_PARTNER[winnerColor];
-  const partnerName = partner ? COLOR_META[partner].name : '';
-  const topScore = teamMode ? getTeamScore(winnerColor) : next.telemetry.score[winnerColor] || 0;
   const event = {
     type: 'match_finished',
     color: winnerColor,
     rankings: next.rankings,
-    teamWon: teamMode,
+    teamWon: Boolean(next.rules?.teamMode),
     rushExpired: true,
-    message: teamMode
-      ? `Time up! ${winner} & ${partnerName} win Rush (${topScore} pts).`
-      : `Time up! ${winner} wins Rush with ${topScore} pts.`,
+    message: `Time up! ${describeRushResult(next)}`,
   };
   next.lastEvent = event;
   next.seq += 1;

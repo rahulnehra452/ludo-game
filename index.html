@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <title>Ludo Game for Free4Talk</title>
-    <link rel="icon" type="image/png" href="./icon.png?v=20261219n" />
-    <link rel="stylesheet" href="./styles.css?v=20261219n" />
+    <link rel="icon" type="image/png" href="./icon.png?v=20261219x" />
+    <link rel="stylesheet" href="./styles.css?v=20261219x" />
   </head>
   <body>
     <a class="skip-link" href="#board-heading">Skip to board</a>
@@ -25,62 +25,23 @@
           <div class="brand-text">
             <div class="brand-title-row">
               <h1 class="app-title">Ludo Game</h1>
-              <span class="mode-badge" id="match-mode-badge" hidden>Smooth Bag</span>
+              <span class="mode-badge" id="match-mode-badge" hidden></span>
             </div>
-            <p class="conn-status" id="conn-status" aria-live="polite">Connecting to Free4Talk...</p>
+            <p class="conn-status" id="conn-status" aria-live="polite">Connecting…</p>
           </div>
         </div>
 
         <nav class="header-actions" aria-label="Game controls">
-          <div class="sound-control">
-            <button
-              type="button"
-              class="tool-btn"
-              id="btn-sound"
-              aria-pressed="false"
-              aria-label="Mute sound effects"
-            >
-              <span class="btn-icon" aria-hidden="true" id="sound-icon"></span>
-              <span class="tool-label" id="sound-label">Sound</span>
-            </button>
-            <input
-              type="range"
-              id="sound-volume"
-              class="volume-slider"
-              min="0"
-              max="100"
-              step="5"
-              value="85"
-              aria-label="Sound volume"
-            />
-          </div>
-
-          <button
-            type="button"
-            class="tool-btn"
-            id="btn-rotate"
-            aria-label="Rotate board 90 degrees"
-          >
-            <span class="btn-icon" aria-hidden="true" id="rotate-icon"></span>
-            <span class="tool-label">Rotate</span>
-          </button>
-
-          <button
-            type="button"
-            class="tool-btn"
-            id="btn-theme"
-            aria-pressed="false"
-            aria-label="Switch to evening theme"
-          >
-            <span class="btn-icon" aria-hidden="true" id="theme-icon"></span>
-            <span class="tool-label" id="theme-label">Evening</span>
+          <button type="button" class="tool-btn" id="btn-sound" aria-pressed="false" aria-label="Mute sound">
+            <span class="btn-icon" aria-hidden="true" id="sound-icon"></span>
+            <span class="tool-label" id="sound-label">Sound</span>
           </button>
 
           <button
             type="button"
             class="tool-btn"
             id="btn-rules"
-            aria-label="How to play and rules"
+            aria-label="Rules"
             aria-haspopup="dialog"
             aria-controls="rules-dialog"
           >
@@ -103,19 +64,8 @@
           <button
             type="button"
             class="tool-btn"
-            id="btn-resync"
-            aria-label="Re-sync game state with host"
-            hidden
-          >
-            <span class="btn-icon" aria-hidden="true" id="resync-icon"></span>
-            <span class="tool-label">Sync</span>
-          </button>
-
-          <button
-            type="button"
-            class="tool-btn"
             id="btn-lobby"
-            aria-label="Return to lobby"
+            aria-label="Lobby: end this match"
             hidden
           >
             <span class="btn-icon" aria-hidden="true" id="lobby-icon"></span>
@@ -139,7 +89,7 @@
           <span class="seat-emblem" id="min-emblem" aria-hidden="true"></span>
           <div class="min-info">
             <p class="min-title" id="min-title">Ludo Game</p>
-            <p class="min-sub" id="min-sub">Audio muted while minimized</p>
+            <p class="min-sub" id="min-sub">Sound is off while minimized</p>
           </div>
           <div class="min-die" id="min-die" aria-label="Current die value"></div>
         </div>
@@ -153,81 +103,47 @@
               <div class="board-inner" id="board-mount"></div>
             </div>
           </div>
-          <p class="board-caption" id="board-caption" hidden aria-live="polite"></p>
         </section>
 
         <aside class="table-rail" id="table-rail" aria-label="Turn controls and players">
           <!-- Loading state while checking Free4Talk handshake -->
           <section class="rail-card" id="loading-panel">
-            <h2 class="panel-heading">Preparing table</h2>
-            <p class="panel-note">Checking whether Ludo Game is running inside a Free4Talk room.</p>
-            <button type="button" class="secondary-btn" id="btn-play-local-now">
-              Play Offline Now
-            </button>
+            <h2 class="panel-heading" id="connect-title">Connecting to the room</h2>
+            <p class="panel-note" id="connect-note" role="status">This usually takes a couple of seconds.</p>
+            <button type="button" class="primary-btn" id="btn-retry-connect" hidden>Try again</button>
+            <a class="primary-btn" id="btn-open-f4t" href="https://www.free4talk.com/" target="_blank" rel="noopener" hidden>Open Free4Talk</a>
           </section>
 
-          <!-- Active match turn & dice card -->
+          <!-- Guests see this in place of the controls while the host is gone -->
+          <section class="rail-card" id="host-away-panel" hidden>
+            <h2 class="panel-heading">Waiting for the host</h2>
+            <p class="panel-note" id="host-away-note"></p>
+          </section>
+
           <section class="rail-card turn-card" id="turn-panel" hidden>
             <div class="turn-header">
               <span class="seat-emblem" id="turn-emblem" aria-hidden="true"></span>
-              <div class="turn-heading-wrap">
-                <h2 class="turn-player" id="turn-player">Red</h2>
-                <p class="turn-meta" id="turn-meta">Ready to roll</p>
-              </div>
+              <h2 class="turn-player" id="turn-player">Red</h2>
               <div class="rush-clock" id="rush-clock" hidden>
-                <span class="rush-clock-label">Rush</span>
+                <span class="rush-clock-label">Match</span>
                 <span class="rush-clock-val" id="rush-clock-val">05:00</span>
               </div>
             </div>
 
-            <p class="stakes-banner" id="stakes-banner" aria-live="polite" hidden></p>
-
             <div class="dice-zone" id="dice-zone">
-              <button
-                type="button"
-                class="roll-btn"
-                id="btn-roll"
-                aria-label="Roll die"
-              >
+              <button type="button" class="roll-btn" id="btn-roll">
                 <span class="die-face" id="die-face" aria-hidden="true"></span>
-                <span class="roll-copy">
-                  <span class="roll-primary" id="roll-primary">Roll Die</span>
-                  <span class="roll-secondary" id="roll-secondary">Press Space or tap</span>
+                <img class="roll-hand-cue" id="roll-hand-cue" src="./assets/tap-hand.png?v=20261219x" alt="" aria-hidden="true" hidden />
+                <span class="roll-copy sr-only">
+                  <span class="roll-primary" id="roll-primary">Roll</span>
+                  <span class="roll-secondary" id="roll-secondary"></span>
                 </span>
-              </button>
-            </div>
-
-            <div class="choice-zone" id="choice-zone" hidden>
-              <p class="choice-label">Focus Roll: pick one die</p>
-              <div class="choice-grid">
-                <button type="button" class="choice-die-btn" id="btn-choice-0" data-choice="0">
-                  <span class="choice-die-face" id="choice-face-0" aria-hidden="true"></span>
-                  <span class="choice-die-meta" id="choice-meta-0">Die 1</span>
-                </button>
-                <button type="button" class="choice-die-btn" id="btn-choice-1" data-choice="1">
-                  <span class="choice-die-face" id="choice-face-1" aria-hidden="true"></span>
-                  <span class="choice-die-meta" id="choice-meta-1">Die 2</span>
-                </button>
-              </div>
-            </div>
-
-            <div class="charge-zone" id="charge-zone" hidden>
-              <div class="charge-head">
-                <span class="charge-label">Focus Charge</span>
-                <span class="charge-pips" id="charge-pips" aria-label="0 of 3 charge">
-                  <span class="charge-pip"></span>
-                  <span class="charge-pip"></span>
-                  <span class="charge-pip"></span>
-                </span>
-              </div>
-              <button type="button" class="focus-roll-btn" id="btn-focus-roll" hidden>
-                Focus Roll (2 Dice, Pick 1)
               </button>
             </div>
 
             <div class="turn-timer" id="turn-timer" hidden>
               <div class="turn-timer-head">
-                <span class="turn-timer-label">Turn timer</span>
+                <span id="turn-timer-label">Time left</span>
                 <span class="turn-timer-val" id="turn-timer-val">20s</span>
               </div>
               <div class="turn-timer-track" aria-hidden="true">
@@ -235,13 +151,11 @@
               </div>
             </div>
 
-            <p class="turn-hint" id="turn-hint"></p>
+            <button type="button" class="primary-btn" id="btn-show-results" hidden>Show results</button>
 
-            <button type="button" class="secondary-btn undo-btn" id="btn-undo" hidden>
-              Undo Last Move
-            </button>
+            <p class="turn-hint sr-only" id="turn-hint"></p>
 
-            <div class="reactions-row" id="reactions-row" aria-label="Quick reactions">
+            <div class="reactions-row" id="reactions-row" role="group" aria-label="Quick reactions">
               <button type="button" class="react-btn" data-react="nice">Nice!</button>
               <button type="button" class="react-btn" data-react="oops">Oops</button>
               <button type="button" class="react-btn" data-react="revenge">Revenge</button>
@@ -251,34 +165,12 @@
 
           <!-- Lobby setup card -->
           <section class="rail-card lobby-card" id="lobby-panel" hidden>
-            <!-- Screen 1 (Local): Pick Friends vs Computer -->
-            <div class="lobby-mode-step" id="lobby-mode-step" hidden>
-              <div class="lobby-top">
-                <h2 class="panel-heading">Play Ludo</h2>
-                <p class="panel-note">Choose how you want to play on this device.</p>
-              </div>
-              <div class="mode-choice-list">
-                <button type="button" class="mode-choice-btn mode-choice-btn--primary" id="btn-choose-pass">
-                  <span class="mode-choice-title">Play with Friends</span>
-                  <span class="mode-choice-sub">Pass &amp; play together on this screen (2–4 players)</span>
-                </button>
-                <button type="button" class="mode-choice-btn" id="btn-choose-bots">
-                  <span class="mode-choice-title">Practice vs Computer</span>
-                  <span class="mode-choice-sub">Solo match against AI opponents</span>
-                </button>
-              </div>
-            </div>
-
-            <!-- Screen 2 (or direct in Free4Talk): Configure match & start -->
-            <div class="lobby-setup-step" id="lobby-setup-step">
+            <div class="lobby-setup-step">
               <div class="lobby-top">
                 <div class="lobby-head-row">
-                  <button type="button" class="back-chip-btn" id="btn-lobby-back" hidden>
-                    &larr; Mode
-                  </button>
-                  <h2 class="panel-heading" id="lobby-setup-title">Match Setup</h2>
+                  <h2 class="panel-heading">New match</h2>
                   <button type="button" class="chip-action-btn" id="btn-seat-room" hidden>
-                    Seat Guests
+                    Give seats
                   </button>
                 </div>
                 <p class="panel-note" id="lobby-note" hidden></p>
@@ -287,28 +179,21 @@
               <div class="setup-group" id="player-count-group" hidden>
                 <span class="setup-group-label">Players</span>
                 <div class="preset-row segmented-row" id="player-count-row" role="group" aria-label="Number of players">
-                  <button type="button" class="preset-btn" data-players="2" aria-pressed="true">2P</button>
-                  <button type="button" class="preset-btn" data-players="3" aria-pressed="false">3P</button>
-                  <button type="button" class="preset-btn" data-players="4" aria-pressed="false">4P</button>
-                </div>
-              </div>
-
-              <div class="setup-group" id="local-presets" hidden>
-                <span class="setup-group-label">Mode</span>
-                <div class="preset-row preset-row--two segmented-row" id="local-mode-row" role="group" aria-label="Local opponent type">
-                  <button type="button" class="preset-btn" data-local-mode="pass" aria-pressed="true">Pass &amp; Play</button>
-                  <button type="button" class="preset-btn" data-local-mode="bots" aria-pressed="false">Vs Bots</button>
+                  <button type="button" class="preset-btn" data-players="2" aria-pressed="true">2</button>
+                  <button type="button" class="preset-btn" data-players="3" aria-pressed="false">3</button>
+                  <button type="button" class="preset-btn" data-players="4" aria-pressed="false">4</button>
                 </div>
               </div>
 
               <div class="setup-group" id="format-presets-group">
-                <span class="setup-group-label">Ruleset</span>
+                <span class="setup-group-label">Game</span>
                 <div class="preset-row preset-row--four segmented-row" id="format-preset-row" role="group" aria-label="Match format">
                   <button type="button" class="preset-btn" data-format="classic" aria-pressed="true">Classic</button>
-                  <button type="button" class="preset-btn" data-format="open" aria-pressed="false">Fast Start</button>
+                  <button type="button" class="preset-btn" data-format="open" aria-pressed="false">Fast start</button>
                   <button type="button" class="preset-btn" data-format="sprint" aria-pressed="false">Sprint</button>
-                  <button type="button" class="preset-btn" data-format="rush" aria-pressed="false">5m Rush</button>
+                  <button type="button" class="preset-btn" data-format="rush" aria-pressed="false">5 minutes</button>
                 </div>
+                <p class="panel-note" id="format-note"></p>
               </div>
 
               <div class="setup-group">
@@ -318,139 +203,67 @@
 
               <details class="rules-accordion" id="rules-accordion">
                 <summary class="rules-accordion-summary">
-                  <span>House rules &amp; options</span>
-                  <span class="rules-summary-pill" id="rules-summary-pill">Smooth Bag · 10s</span>
+                  <span>More rules</span>
+                  <span class="rules-summary-pill" id="rules-summary-pill">20s turns</span>
                 </summary>
                 <fieldset class="rules-fieldset" id="rules-fieldset">
-                  <legend class="sr-only">Game &amp; house rules</legend>
-                  <button type="button" class="secondary-btn party-mix-btn" id="btn-party-mix">
-                    Turn on Party Chaos Mix
-                  </button>
-                  <label class="select-row" for="opt-dice-mode">
-                    <span>Dice mode</span>
-                    <select id="opt-dice-mode" name="dice-mode" class="rule-select">
-                      <option value="bag" selected>Smooth Bag (Fair)</option>
-                      <option value="fair">Classic Fair</option>
-                      <option value="director">Party Director</option>
+                  <legend class="sr-only">More rules</legend>
+                  <label class="select-row" for="opt-turn-timer">
+                    <span>Time per turn</span>
+                    <select id="opt-turn-timer" name="turn-timer" class="rule-select">
+                      <option value="10">10 seconds</option>
+                      <option value="15">15 seconds</option>
+                      <option value="20" selected>20 seconds</option>
+                      <option value="30">30 seconds</option>
+                      <option value="0">No limit</option>
                     </select>
-                  </label>
-                  <label class="toggle-row" for="opt-capture-to-home">
-                    <input type="checkbox" id="opt-capture-to-home" />
-                    <span>Kill to unlock home (1 capture)</span>
                   </label>
                   <label class="toggle-row" for="opt-triple-six">
                     <input type="checkbox" id="opt-triple-six" checked />
-                    <span>Three 6s forfeit the turn</span>
+                    <span>Three 6s in a row lose the turn</span>
                   </label>
-                  <label class="toggle-row" for="opt-auto-move">
-                    <input type="checkbox" id="opt-auto-move" checked />
-                    <span>Auto-move single legal token</span>
-                  </label>
-                  <label class="toggle-row" for="opt-capture-bonus">
-                    <input type="checkbox" id="opt-capture-bonus" checked />
-                    <span>Bonus roll on capture</span>
-                  </label>
-                  <label class="toggle-row" for="opt-finish-bonus">
-                    <input type="checkbox" id="opt-finish-bonus" checked />
-                    <span>Bonus roll on token home</span>
-                  </label>
-                  <label class="toggle-row" for="opt-team-mode">
-                    <input type="checkbox" id="opt-team-mode" />
-                    <span>Team 2v2 (Red+Yellow vs Green+Blue)</span>
+                  <label class="toggle-row" for="opt-capture-to-home">
+                    <input type="checkbox" id="opt-capture-to-home" />
+                    <span>Capture a piece before going home</span>
                   </label>
                   <label class="toggle-row" for="opt-first-winner">
                     <input type="checkbox" id="opt-first-winner" />
-                    <span>Quick win (1st place ends match)</span>
+                    <span>End the match at first place</span>
                   </label>
-                  <label class="toggle-row" for="opt-charge">
-                    <input type="checkbox" id="opt-charge" />
-                    <span>Focus Charge (roll 2, pick 1)</span>
+                  <label class="toggle-row" for="opt-team-mode">
+                    <input type="checkbox" id="opt-team-mode" />
+                    <span>Teams: Red and Yellow against Green and Blue</span>
                   </label>
-                  <label class="toggle-row" for="opt-blockade">
-                    <input type="checkbox" id="opt-blockade" />
-                    <span>Pair Shield (2 matching block)</span>
-                  </label>
-                  <label class="toggle-row" for="opt-bounty">
-                    <input type="checkbox" id="opt-bounty" />
-                    <span>Bounty target on leader (jailbreak bonus)</span>
-                  </label>
-                  <label class="toggle-row" for="opt-mystery-tiles">
-                    <input type="checkbox" id="opt-mystery-tiles" />
-                    <span>Mystery tiles (2 rotating surprise squares)</span>
-                  </label>
-                  <label class="toggle-row" for="opt-greed-penalty">
-                    <input type="checkbox" id="opt-greed-penalty" />
-                    <span>Greed penalty (3rd 6 drops back 6)</span>
-                  </label>
-                  <label class="toggle-row" for="opt-seats-locked" id="row-seats-locked" hidden>
+                  <label class="toggle-row" for="opt-seats-locked">
                     <input type="checkbox" id="opt-seats-locked" />
-                    <span>Lock lobby seats</span>
+                    <span>Lock seats</span>
                   </label>
                   <label class="toggle-row" for="opt-enable-bots" id="row-enable-bots" hidden>
                     <input type="checkbox" id="opt-enable-bots" />
-                    <span>Enable bot players</span>
-                  </label>
-                  <label class="select-row" for="opt-turn-timer">
-                    <span>Turn timer</span>
-                    <select id="opt-turn-timer" name="turn-timer" class="rule-select">
-                      <option value="0">Off</option>
-                      <option value="10" selected>10 seconds</option>
-                      <option value="15">15 seconds</option>
-                      <option value="20">20 seconds</option>
-                      <option value="30">30 seconds</option>
-                    </select>
+                    <span>Allow bots</span>
                   </label>
                 </fieldset>
               </details>
 
               <p class="form-error" id="lobby-error" role="alert" hidden></p>
 
-              <p class="panel-note lobby-stats-note" id="lobby-stats" hidden></p>
-
               <div class="lobby-footer">
                 <button type="button" class="primary-btn start-cta-btn" id="btn-start">
-                  Start Match
+                  Start match
                 </button>
               </div>
             </div>
           </section>
 
           <!-- Live 4-seat scoreboard during play & finished state -->
-          <section class="rail-card" id="players-panel" hidden>
-            <h2 class="panel-heading">Players</h2>
+          <section class="players-panel" id="players-panel" hidden>
+            <h2 class="sr-only">Players</h2>
             <ul class="player-list" id="player-list"></ul>
           </section>
 
-          <!-- Room roster info for Free4Talk -->
-          <section class="rail-card rail-card--compact" id="room-roster-panel" hidden>
-            <details class="rail-details" id="roster-accordion">
-              <summary class="rail-details-summary">
-                <span class="panel-heading">In this room</span>
-                <span class="rail-count-pill" id="room-roster-count">0</span>
-              </summary>
-              <div class="rail-details-body">
-                <p class="panel-note" id="room-roster-note"></p>
-                <ul class="roster-list" id="room-roster-list"></ul>
-              </div>
-            </details>
-          </section>
-
-          <!-- Match event log (last real events only) -->
-          <section class="rail-card log-card rail-card--compact" id="log-panel" hidden>
-            <details class="rail-details" id="log-accordion">
-              <summary class="rail-details-summary">
-                <span class="panel-heading">Move history</span>
-                <span class="rail-count-pill" id="move-log-count">0</span>
-              </summary>
-              <div class="rail-details-body">
-                <ol class="move-log" id="move-log"></ol>
-              </div>
-            </details>
-          </section>
         </aside>
       </main>
 
-      <footer class="app-footer players-bottom-bar" id="bottom-players-bar" aria-label="Players at table"></footer>
     </div>
 
     <!-- Victory / Standings Dialog -->
@@ -459,12 +272,12 @@
         <h2 class="dialog-title" id="victory-title">Match complete</h2>
         <p class="dialog-sub" id="victory-sub"></p>
         <ol class="standings-list" id="standings-list"></ol>
-        <div class="victory-awards" id="victory-awards" hidden></div>
-        <div class="dialog-stats" id="victory-stats"></div>
+        <p class="dialog-sub" id="rematch-status" role="status" hidden></p>
         <div class="dialog-actions">
-          <button type="button" class="primary-btn" id="btn-play-again">Play Again</button>
-          <button type="button" class="secondary-btn" id="btn-victory-lobby">Back to Lobby</button>
-          <button type="button" class="secondary-btn" id="btn-victory-close">View Board</button>
+          <button type="button" class="primary-btn" id="btn-play-again">Play again</button>
+          <button type="button" class="primary-btn" id="btn-rematch" aria-pressed="false" hidden>Play again</button>
+          <button type="button" class="secondary-btn" id="btn-victory-lobby">Back to lobby</button>
+          <button type="button" class="secondary-btn" id="btn-victory-close">View board</button>
         </div>
       </div>
     </dialog>
@@ -476,37 +289,39 @@
           <h2 class="dialog-title" id="rules-title">How to play</h2>
           <button type="button" class="close-btn" id="btn-rules-close" aria-label="Close rules">Close</button>
         </div>
+        <div class="dialog-turn" id="rules-turn" hidden>
+          <span class="dialog-turn-text" id="rules-turn-text"></span>
+          <button type="button" class="primary-btn" id="btn-rules-turn">Back to board</button>
+        </div>
         <ul class="rules-list">
-          <li>Roll a 6 to move a token from your corner yard onto the starting star square.</li>
-          <li>Move tokens clockwise around the 52-square track and into your colored home lane.</li>
-          <li>Landing on an opponent token outside a star or start square captures it and grants a bonus roll.</li>
-          <li>Star squares and colored start squares are safe. Multiple tokens can share them safely.</li>
-          <li>Reach the center triangle by exact roll. Bringing a token home grants a bonus roll.</li>
-          <li>First player to move all active tokens into the center wins.</li>
+          <li>Roll a 6 to bring a piece out of your yard.</li>
+          <li>Move clockwise around the board, then up your own colored lane.</li>
+          <li>Land on another player's piece to send it back to their yard.</li>
+          <li>Pieces on stars and colored start squares cannot be captured.</li>
+          <li>You need the exact number to reach the center.</li>
+          <li>A 6, a capture or a piece reaching home gives you another roll.</li>
+          <li>The first player to bring every piece home wins.</li>
         </ul>
-        <h3 class="dialog-subhead">Dice modes &amp; variants</h3>
+        <h3 class="dialog-subhead">Games</h3>
         <ul class="rules-list">
-          <li><strong>Smooth Bag</strong> (default): each player draws from a shuffled 12-tile bag (two of each face 1 to 6), refilled with 1 to 6 when 3 remain. Exact fair odds over time with far fewer long yard droughts.</li>
-          <li><strong>Classic Fair</strong>: independent random 1d6 every roll.</li>
-          <li><strong>Party Director</strong>: cycles Build, Peak, and Cooldown phases to break flat lulls and prevent long yard lockouts while keeping every face rollable.</li>
-          <li><strong>Fast Start</strong> starts 1 token in play; <strong>Sprint</strong> races 2 tokens per player; <strong>5m Rush</strong> starts 1 token out and awards points (+1 step, +15 capture, +25 home, +50 finish all) until the 5-minute clock ends.</li>
-          <li><strong>Kill to unlock home</strong>: you must capture at least 1 opponent token before entering your colored home lane.</li>
-          <li><strong>Focus Charge</strong>: missed turns or getting captured grant +1 Charge (up to 3). Spend 3 before rolling to roll two dice and pick one.</li>
-          <li><strong>Pair Shield</strong>: two matching tokens on a non-safe track square form a shield opponents cannot capture or land on.</li>
-          <li><strong>Team 2v2</strong>: opposite corners (Red &amp; Yellow vs Green &amp; Blue) share safe passes and win together when both finish.</li>
+          <li><strong>Classic</strong>: 4 pieces each.</li>
+          <li><strong>Fast start</strong>: one piece starts on the track.</li>
+          <li><strong>Sprint</strong>: 2 pieces each.</li>
+          <li><strong>5 minutes</strong>: 1 point per step, 15 for a capture, 25 for a piece home, 50 for all of them. Points count double in the last minute. Most points wins, even if someone else gets home first.</li>
         </ul>
-        <h3 class="dialog-subhead">Keyboard shortcuts</h3>
+        <h3 class="dialog-subhead">Time and connection</h3>
         <ul class="rules-list">
-          <li>Press Space or R to roll the die on your turn, or F to spend 3 Focus Charge.</li>
-          <li>Press Tab and Enter to select any highlighted token, or keys 1 to 4 directly (1 or 2 to pick a Focus Roll die).</li>
-          <li>Press Escape to close any open dialog.</li>
+          <li>The turn clock never pauses, including while this window is open. When it runs out, the game plays for you.</li>
+          <li>If you lose connection you have 20 seconds to return. After that your turns are skipped until you are back.</li>
         </ul>
-        <h3 class="dialog-subhead">Piece shapes</h3>
-        <ul class="legend-list">
-          <li>Red uses a diamond mark.</li>
-          <li>Green uses a triangle mark.</li>
-          <li>Yellow uses a circle mark.</li>
-          <li>Blue uses a square mark.</li>
+        <h3 class="dialog-subhead">Dice</h3>
+        <ul class="rules-list">
+          <li>Everyone gets the same share of each number over a match.</li>
+          <li>The order is random, but leans a little toward rolls that free a stuck piece, bring one home or catch the leader. This works the same way for every player.</li>
+        </ul>
+        <h3 class="dialog-subhead">Keyboard</h3>
+        <ul class="rules-list">
+          <li>Space or R rolls. Keys 1 to 4 move that piece. Escape closes a window.</li>
         </ul>
       </div>
     </dialog>
@@ -518,32 +333,36 @@
           <h2 class="dialog-title" id="settings-title">Settings</h2>
           <button type="button" class="close-btn" id="btn-settings-close" aria-label="Close settings">Close</button>
         </div>
+        <div class="dialog-turn" id="settings-turn" hidden>
+          <span class="dialog-turn-text" id="settings-turn-text"></span>
+          <button type="button" class="primary-btn" id="btn-settings-turn">Back to board</button>
+        </div>
 
         <div class="settings-section">
-          <h3 class="dialog-subhead">Display &amp; Board</h3>
+          <h3 class="dialog-subhead">Display</h3>
           <label class="select-row" for="set-theme">
             <span>Theme</span>
             <select id="set-theme" class="rule-select">
-              <option value="light">Daylight</option>
-              <option value="dark">Evening</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
             </select>
           </label>
           <label class="select-row" for="set-rotation">
-            <span>Board orientation</span>
+            <span>Board direction</span>
             <select id="set-rotation" class="rule-select">
-              <option value="0">Red top-left (0 deg)</option>
-              <option value="1">Blue top-left (90 deg)</option>
-              <option value="2">Yellow top-left (180 deg)</option>
-              <option value="3">Green top-left (270 deg)</option>
+              <option value="0">Red top-left</option>
+              <option value="1">Blue top-left</option>
+              <option value="2">Yellow top-left</option>
+              <option value="3">Green top-left</option>
             </select>
           </label>
         </div>
 
         <div class="settings-section">
-          <h3 class="dialog-subhead">Audio</h3>
+          <h3 class="dialog-subhead">Sound</h3>
           <label class="toggle-row" for="set-muted">
             <input type="checkbox" id="set-muted" />
-            <span>Mute sound effects</span>
+            <span>Mute</span>
           </label>
           <label class="select-row" for="set-volume">
             <span>Volume (<span id="set-volume-val">85%</span>)</span>
@@ -552,12 +371,39 @@
         </div>
 
         <div class="settings-section" id="settings-match-rules" hidden>
-          <h3 class="dialog-subhead">Current match rules</h3>
+          <h3 class="dialog-subhead">This match</h3>
           <p class="panel-note" id="settings-rules-summary"></p>
         </div>
 
+        <div class="settings-section" id="settings-history" hidden>
+          <details class="rail-details">
+            <summary class="rail-details-summary">
+              <span>Move history</span>
+              <span class="rail-count-pill" id="move-log-count">0</span>
+            </summary>
+            <div class="rail-details-body">
+              <ol class="move-log" id="move-log"></ol>
+            </div>
+          </details>
+        </div>
+
+        <div class="settings-section" id="settings-room" hidden>
+          <details class="rail-details">
+            <summary class="rail-details-summary">
+              <span>In this room</span>
+              <span class="rail-count-pill" id="room-roster-count">0</span>
+            </summary>
+            <div class="rail-details-body">
+              <p class="panel-note" id="room-roster-note"></p>
+              <ul class="roster-list" id="room-roster-list"></ul>
+            </div>
+          </details>
+          <button type="button" class="secondary-btn" id="btn-resync" hidden>Refresh board from host</button>
+        </div>
+
         <div class="settings-section">
-          <button type="button" class="secondary-btn" id="btn-reset-prefs">Reset saved rules &amp; stats</button>
+          <p class="panel-note" id="settings-stats"></p>
+          <button type="button" class="secondary-btn" id="btn-reset-prefs">Reset rules and record</button>
           <p class="panel-note" id="settings-note" aria-live="polite" hidden></p>
         </div>
       </div>
@@ -566,17 +412,39 @@
     <!-- Confirm leaving active match back to lobby -->
     <dialog class="app-dialog" id="confirm-lobby-dialog" aria-labelledby="confirm-lobby-title">
       <div class="dialog-body">
-        <h2 class="dialog-title" id="confirm-lobby-title">Return to lobby?</h2>
-        <p class="dialog-sub">The current match progress will reset for everyone seated at this table.</p>
+        <h2 class="dialog-title" id="confirm-lobby-title">End this match?</h2>
+        <p class="dialog-sub">Everyone goes back to the lobby and the match is lost.</p>
         <div class="dialog-actions">
-          <button type="button" class="primary-btn" id="btn-confirm-lobby-yes">Reset to Lobby</button>
-          <button type="button" class="secondary-btn" id="btn-confirm-lobby-no">Keep Playing</button>
+          <button type="button" class="danger-btn" id="btn-confirm-lobby-yes">End match</button>
+          <button type="button" class="secondary-btn" id="btn-confirm-lobby-no">Keep playing</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog class="app-dialog" id="remove-dialog" aria-labelledby="remove-title">
+      <div class="dialog-body">
+        <h2 class="dialog-title" id="remove-title">Remove player?</h2>
+        <p class="dialog-sub">Their pieces leave the board and they cannot rejoin this match.</p>
+        <div class="dialog-actions">
+          <button type="button" class="danger-btn" id="btn-remove-yes">Remove player</button>
+          <button type="button" class="secondary-btn" id="btn-remove-no">Keep in match</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog class="app-dialog" id="leave-dialog" aria-labelledby="leave-title">
+      <div class="dialog-body">
+        <h2 class="dialog-title" id="leave-title">Leave this match?</h2>
+        <p class="dialog-sub" id="leave-sub">Your pieces leave the board and you cannot rejoin this match.</p>
+        <div class="dialog-actions">
+          <button type="button" class="danger-btn" id="btn-leave-yes">Leave match</button>
+          <button type="button" class="secondary-btn" id="btn-leave-no">Keep playing</button>
         </div>
       </div>
     </dialog>
 
     <div class="sr-only" id="live-announcer" aria-live="polite" aria-atomic="true"></div>
 
-    <script type="module" src="./js/app.js?v=20261219n"></script>
+    <script type="module" src="./js/app.js?v=20261219x"></script>
   </body>
 </html>

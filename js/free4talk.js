@@ -180,7 +180,6 @@ export function createFree4TalkBridge(handlers) {
       case COMMAND.PARTICIPANT_LIST: {
         if (Array.isArray(msg.data)) {
           connected = true;
-          clearFallbackTimer();
           const normalized = msg.data
             .filter((p) => p && p.id !== undefined && p.id !== null)
             .map((p) => ({ ...p, id: String(p.id), role: p.role || ROLE.GUEST }));
@@ -191,7 +190,6 @@ export function createFree4TalkBridge(handlers) {
       case COMMAND.DISPLAY_MODE: {
         if (msg.data === DISPLAY_MODE.NORMAL || msg.data === DISPLAY_MODE.MINIMIZED) {
           connected = true;
-          clearFallbackTimer();
           handlers.onDisplayMode?.(msg.data);
         }
         break;
@@ -229,8 +227,8 @@ export function createFree4TalkBridge(handlers) {
     window.addEventListener('message', handleMessage);
 
     if (!isEmbedded) {
-      // Opened directly in a browser tab outside Free4Talk iframe.
-      handlers.onStandalone?.('Not embedded inside a Free4Talk room.');
+      // Opened directly in a browser tab. The game is only playable inside a room.
+      handlers.onUnavailable?.('outside');
       return;
     }
 
@@ -254,13 +252,16 @@ export function createFree4TalkBridge(handlers) {
       }, 1500)
     );
 
-    // If no Free4Talk handshake arrives shortly, offer standalone mode gracefully.
+    // A slow room can still answer, so report it but keep listening and asking.
+    const keepAsking = () => {
+      if (handshakeCompleted) return;
+      sendReadyOnce();
+      retryTimers.push(window.setTimeout(keepAsking, 3000));
+    };
     fallbackTimer = window.setTimeout(() => {
-      if (!connected && !readyReceived) {
-        clearRetryTimers();
-        window.removeEventListener('message', handleMessage);
-        handlers.onStandalone?.('No Free4Talk room host detected.');
-      }
+      if (handshakeCompleted) return;
+      handlers.onUnavailable?.('noanswer');
+      keepAsking();
     }, 2400);
   };
 
