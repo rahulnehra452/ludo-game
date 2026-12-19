@@ -1331,8 +1331,7 @@ input:disabled {
   background: var(--bg-table);
 }
 
-.award-heading,
-.hist-heading {
+.award-heading {
   margin: 0 0 2px;
   font-size: 0.78rem;
   font-weight: 700;
@@ -1354,54 +1353,6 @@ input:disabled {
 .award-detail {
   color: var(--ink-secondary);
   text-align: right;
-}
-
-.victory-histogram {
-  padding: 10px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-table);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.hist-grid {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 6px;
-  align-items: end;
-  height: 68px;
-  padding-top: 4px;
-}
-
-.hist-col {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  height: 100%;
-  justify-content: flex-end;
-}
-
-.hist-count {
-  font-size: 0.68rem;
-  font-weight: 700;
-  color: var(--ink-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.hist-bar {
-  width: 100%;
-  min-height: 4px;
-  border-radius: 4px 4px 2px 2px;
-  background: var(--accent-solid);
-}
-
-.hist-face {
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: var(--ink-primary);
 }
 
 .turn-hint {

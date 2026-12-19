@@ -31,13 +31,12 @@ import {
   chooseBotMove,
   chooseBotDieOption,
   shouldBotUseCharge,
-  getTotalRollHistogram,
   computeMatchAwards,
   activeSeatColors,
-} from './ludo-engine.js?v=20261219m';
-import { createBoardRenderer } from './ui-board.js?v=20261219m';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261219m';
-import { createSoundEngine } from './sound.js?v=20261219m';
+} from './ludo-engine.js?v=20261219n';
+import { createBoardRenderer } from './ui-board.js?v=20261219n';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261219n';
+import { createSoundEngine } from './sound.js?v=20261219n';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -232,7 +231,6 @@ const dom = {
   victorySub: document.getElementById('victory-sub'),
   standingsList: document.getElementById('standings-list'),
   victoryAwards: document.getElementById('victory-awards'),
-  victoryHistogram: document.getElementById('victory-histogram'),
   victoryStats: document.getElementById('victory-stats'),
   btnPlayAgain: document.getElementById('btn-play-again'),
   btnVictoryLobby: document.getElementById('btn-victory-lobby'),
@@ -3251,34 +3249,6 @@ function renderVictoryDialog() {
     }
   } else {
     dom.victoryAwards.hidden = true;
-  }
-
-  const hist = getTotalRollHistogram(app.state);
-  const maxHist = Math.max(1, ...hist);
-  const diceModeLabel = DICE_MODE_LABELS[app.state.rules.diceMode] || 'Smooth Bag';
-  dom.victoryHistogram.hidden = app.state.rollCount === 0;
-  if (app.state.rollCount > 0) {
-    dom.victoryHistogram.innerHTML = `<p class="hist-heading">Dice fairness (${diceModeLabel})</p>`;
-    const grid = document.createElement('div');
-    grid.className = 'hist-grid';
-    hist.forEach((count, i) => {
-      const col = document.createElement('div');
-      col.className = 'hist-col';
-      const cntEl = document.createElement('span');
-      cntEl.className = 'hist-count';
-      cntEl.textContent = String(count);
-      const bar = document.createElement('div');
-      bar.className = 'hist-bar';
-      bar.style.height = `${Math.max(8, Math.round((count / maxHist) * 42))}px`;
-      const faceEl = document.createElement('span');
-      faceEl.className = 'hist-face';
-      faceEl.textContent = String(i + 1);
-      col.appendChild(cntEl);
-      col.appendChild(bar);
-      col.appendChild(faceEl);
-      grid.appendChild(col);
-    });
-    dom.victoryHistogram.appendChild(grid);
   }
 
   dom.victoryStats.textContent = `Total rolls in this match: ${app.state.rollCount}`;
