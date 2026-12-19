@@ -172,7 +172,8 @@ export function createSoundEngine() {
       preloadAll();
       const played = playClip(pickAlt('diceShake1', 'diceShake2'), {
         volume: suspense === 'clutch' ? 0.78 : 0.68,
-        rate: suspense === 'clutch' ? 0.88 : 0.96 + Math.random() * 0.1,
+        // Match ~1.43s clip duration to the ~870-935ms die tumble so land clicks right as the rattle ends
+        rate: suspense === 'clutch' ? 1.38 : 1.52 + Math.random() * 0.08,
       });
       if (!played) {
         [0, 0.06, 0.13, 0.21, 0.3].forEach((offset, idx) => {

@@ -27,10 +27,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220h';
-import { createBoardRenderer } from './ui-board.js?v=20261220h';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220h';
-import { createSoundEngine } from './sound.js?v=20261220h';
+} from './ludo-engine.js?v=20261220i';
+import { createBoardRenderer } from './ui-board.js?v=20261220i';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220i';
+import { createSoundEngine } from './sound.js?v=20261220i';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -1910,8 +1910,8 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
   if (!reduced) {
     const isTense = suspense === 'high' || suspense === 'clutch';
     const intervals = quickFinish
-      ? (isTense ? [60, 85, 110] : [45, 65])
-      : (isTense ? [36, 46, 56, 70, 92] : [30, 38, 46, 56]);
+      ? (isTense ? [90, 115, 145, 175] : [85, 110, 140])
+      : (isTense ? [70, 78, 88, 102, 118, 136, 158, 185] : [65, 72, 82, 95, 110, 128, 148, 170]);
     let lastFace = 0;
     for (const ms of intervals) {
       if (token !== app.diceRollToken) return false;

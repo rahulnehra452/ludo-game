@@ -795,7 +795,7 @@ input:disabled {
   }
 
   .die-face.is-rolling {
-    animation: die-tumble 210ms ease-in-out infinite;
+    animation: die-tumble 340ms ease-in-out infinite;
   }
 
   .die-face.is-six {
