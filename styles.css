@@ -2187,6 +2187,8 @@ details[open] > .rail-details-summary::after {
 .player-avatar-slot iframe {
   width: 28px;
   height: 28px;
+  color-scheme: light;
+  background: transparent;
 }
 
 .player-name-slot {
@@ -2201,6 +2203,8 @@ details[open] > .rail-details-summary::after {
 .player-name-slot iframe {
   width: 140px;
   height: 20px;
+  color-scheme: light;
+  background: transparent;
 }
 
 .roster-item {

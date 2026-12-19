@@ -34,10 +34,10 @@ import {
   getTotalRollHistogram,
   computeMatchAwards,
   activeSeatColors,
-} from './ludo-engine.js?v=20261219l';
-import { createBoardRenderer } from './ui-board.js?v=20261219l';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261219l';
-import { createSoundEngine } from './sound.js?v=20261219l';
+} from './ludo-engine.js?v=20261219m';
+import { createBoardRenderer } from './ui-board.js?v=20261219m';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261219m';
+import { createSoundEngine } from './sound.js?v=20261219m';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';

@@ -289,6 +289,7 @@ export function createFree4TalkBridge(handlers) {
     iframe.style.background = 'transparent';
     iframe.style.display = 'block';
     iframe.style.overflow = 'hidden';
+    iframe.style.colorScheme = 'light';
 
     if (isLocalHarness) {
       // Local dev-harness preview only (no Free4Talk server on localhost).
@@ -297,6 +298,7 @@ export function createFree4TalkBridge(handlers) {
       const safeColor = rawColor.replace(/[^#a-zA-Z0-9(),.\s%-]/g, '') || '#221912';
       const isLightText = /^#(f|e|d|c|b)/i.test(safeColor.trim());
       const scheme = isLightText ? 'dark' : 'light';
+      iframe.style.colorScheme = scheme;
       if (type === 'avatar') {
         iframe.srcdoc = `<!DOCTYPE html><html style="color-scheme:${scheme};background:transparent;"><body style="margin:0;display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:#0A6BB5;color:#FFFFFF;font:700 11px sans-serif;">${safeId.slice(0, 1).toUpperCase()}</body></html>`;
       } else {
@@ -311,6 +313,7 @@ export function createFree4TalkBridge(handlers) {
       if (styleOptions[key]) params.set(key, String(styleOptions[key]));
     }
     iframe.src = `${parentOrigin}/external-app-client.html?${params.toString()}`;
+    iframe.setAttribute('allowtransparency', 'true');
     return iframe;
   };
 
