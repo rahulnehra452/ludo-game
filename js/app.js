@@ -27,10 +27,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220k';
-import { createBoardRenderer } from './ui-board.js?v=20261220k';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220k';
-import { createSoundEngine } from './sound.js?v=20261220k';
+} from './ludo-engine.js?v=20261220l';
+import { createBoardRenderer } from './ui-board.js?v=20261220l';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220l';
+import { createSoundEngine } from './sound.js?v=20261220l';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -110,10 +110,27 @@ function renderIconSvg(name) {
 }
 
 const REACTION_LABELS = {
-  nice: 'Nice!',
-  oops: 'Oops',
-  revenge: 'Revenge',
+  nice: 'Flex!',
+  oops: 'Oops!',
+  revenge: 'Payback!',
   clutch: 'Clutch!',
+  hurry: 'Hurry!',
+  gg: 'GG!',
+};
+
+const REACTION_SVGS = {
+  // Golden flexing crown with sparkles
+  nice: `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 23L3.5 11l6.8 5L16 8l5.7 8 6.8-5L27 23H5z" fill="#F8DA16" stroke="#16202E" stroke-width="2" stroke-linejoin="round"/><rect x="5" y="23" width="22" height="4" rx="1.5" fill="#E6B800" stroke="#16202E" stroke-width="2"/><circle cx="16" cy="7.5" r="2" fill="#EE1D17" stroke="#16202E" stroke-width="1.5"/><path d="M16 2v2M27 5l-1.5 1.5M5 5l1.5 1.5" stroke="#16202E" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+  // Dizzy panic face with sweat drop
+  oops: `<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="17" r="11" fill="#F8DA16" stroke="#16202E" stroke-width="2"/><path d="M10 14l4 3m0-3l-4 3M18 14l4 3m0-3l-4 3" stroke="#16202E" stroke-width="2" stroke-linecap="round"/><ellipse cx="16" cy="22.5" rx="3.2" ry="2.2" fill="#16202E"/><path d="M26 6c2 3 3.5 5 3.5 7a3.5 3.5 0 0 1-7 0c0-2 1.5-4 3.5-7z" fill="#1EA7F2" stroke="#16202E" stroke-width="1.6"/></svg>`,
+  // Locked-on red crosshair with spark
+  revenge: `<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="10.5" fill="#FFE4E2" stroke="#EE1D17" stroke-width="2.4"/><circle cx="16" cy="16" r="5" fill="#EE1D17" stroke="#16202E" stroke-width="1.8"/><circle cx="16" cy="16" r="1.6" fill="#FFFFFF"/><path d="M16 2.5v6M16 23.5v6M2.5 16h6M23.5 16h6" stroke="#16202E" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+  // Electric 6-pip die
+  clutch: `<svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="5" width="22" height="22" rx="5" fill="#FFFFFF" stroke="#16202E" stroke-width="2.2"/><circle cx="10" cy="11" r="1.9" fill="#EE1D17"/><circle cx="20" cy="11" r="1.9" fill="#EE1D17"/><circle cx="10" cy="16" r="1.9" fill="#EE1D17"/><circle cx="20" cy="16" r="1.9" fill="#EE1D17"/><circle cx="10" cy="21" r="1.9" fill="#EE1D17"/><circle cx="20" cy="21" r="1.9" fill="#EE1D17"/><path d="M25 2l-4 7h4l-3 8 8-10h-4l3-5z" fill="#F8DA16" stroke="#16202E" stroke-width="1.5" stroke-linejoin="round"/></svg>`,
+  // Turbo ringing stopwatch
+  hurry: `<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="18" r="10" fill="#FFFFFF" stroke="#16202E" stroke-width="2.2"/><path d="M12.5 4h7M16 4v4" stroke="#16202E" stroke-width="2.2" stroke-linecap="round"/><path d="M16 18l5-4M16 18v-5.5" stroke="#EE1D17" stroke-width="2.2" stroke-linecap="round"/><path d="M4 13l-2-1.5M5 9L3 6.5M28 13l2-1.5M27 9l2-2.5" stroke="#1EA7F2" stroke-width="2" stroke-linecap="round"/></svg>`,
+  // Playful golden trophy with green star glint
+  gg: `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9 6h14v7a7 7 0 0 1-14 0V6z" fill="#F8DA16" stroke="#16202E" stroke-width="2" stroke-linejoin="round"/><path d="M9 8H5v2.5A4 4 0 0 0 9 14.5M23 8h4v2.5a4 4 0 0 1-4 4" fill="none" stroke="#16202E" stroke-width="2" stroke-linecap="round"/><path d="M16 20v5M11 25h10v3H11z" fill="#E6B800" stroke="#16202E" stroke-width="2" stroke-linejoin="round"/><path d="M16 9.5l1 2.2 2.4.2-1.8 1.6.5 2.3-2.1-1.2-2.1 1.2.5-2.3-1.8-1.6 2.4-.2z" fill="#009B3F"/></svg>`,
 };
 
 const dom = {
@@ -1833,7 +1850,7 @@ function showIncomingReaction(color, reactionId) {
   if (!label) return;
   const prefix = color && COLOR_META[color] ? COLOR_META[color].name : 'Spectator';
   const text = `${prefix}: ${label}`;
-  board.showReaction(text, color && COLOR_META[color] ? color : 'neutral');
+  board.showReaction(text, color && COLOR_META[color] ? color : 'neutral', REACTION_SVGS[reactionId] || '');
   sound.playReaction();
   announce(text);
 }
@@ -3284,6 +3301,10 @@ dom.reactionsRow.addEventListener('click', (event) => {
   if (!btn) return;
   handleReactionClick(btn.dataset.react);
 });
+for (const btn of dom.reactionsRow.querySelectorAll('button[data-react]')) {
+  const svg = REACTION_SVGS[btn.dataset.react];
+  if (svg) btn.innerHTML = svg;
+}
 
 dom.btnSound.addEventListener('click', () => {
   const nextMuted = !sound.isUserMuted();

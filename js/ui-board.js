@@ -19,7 +19,7 @@ import {
   getRollStakes,
   isHomeUnlocked,
   isTokenShielded,
-} from './ludo-engine.js?v=20261220k';
+} from './ludo-engine.js?v=20261220l';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -563,7 +563,7 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
     }, 2900);
   };
 
-  const showReaction = (text, color = 'sapphire') => {
+  const showReaction = (text, color = 'sapphire', stickerSvg = '') => {
     if (!text) return;
     if (reactionTimer !== null) {
       window.clearTimeout(reactionTimer);
@@ -584,8 +584,20 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
       const isTop = ry < 7.5;
       posClass = isTop ? (isLeft ? 'is-tl' : 'is-tr') : (isLeft ? 'is-bl' : 'is-br');
     }
-    pill.className = `reaction-toast reaction-toast--${color} ${posClass}`;
-    pill.textContent = text;
+    pill.className = `reaction-toast reaction-toast--${color} ${posClass}${stickerSvg ? ' has-sticker' : ''}`;
+    if (stickerSvg) {
+      const icon = document.createElement('span');
+      icon.className = 'reaction-toast-sticker';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.innerHTML = stickerSvg;
+      const copy = document.createElement('span');
+      copy.className = 'reaction-toast-text';
+      copy.textContent = text;
+      pill.appendChild(icon);
+      pill.appendChild(copy);
+    } else {
+      pill.textContent = text;
+    }
     reactionLayer.appendChild(pill);
     reactionTimer = window.setTimeout(() => {
       pill.classList.add('is-leaving');
