@@ -28,16 +28,16 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220zm';
-import { createBoardRenderer } from './ui-board.js?v=20261220zm';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zm';
-import { createSoundEngine } from './sound.js?v=20261220zm';
+} from './ludo-engine.js?v=20261220zn';
+import { createBoardRenderer } from './ui-board.js?v=20261220zn';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zn';
+import { createSoundEngine } from './sound.js?v=20261220zn';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
 const STORAGE_VOLUME = 'royal_ludo_volume';
 const STORAGE_ROTATION = 'royal_ludo_rotation';
-const STORAGE_RULES = 'royal_ludo_rules_v2';
+const STORAGE_RULES = 'royal_ludo_rules_v3';
 const STORAGE_STATS = 'royal_ludo_stats';
 const STORAGE_HOST_SNAPSHOT = 'royal_ludo_host_snapshot';
 const STORAGE_ROLLED_ONCE = 'royal_ludo_rolled_once';
@@ -401,7 +401,7 @@ function loadSavedRules() {
     tripleSixForfeit: typeof saved.tripleSixForfeit === 'boolean' ? saved.tripleSixForfeit : DEFAULT_RULES.tripleSixForfeit,
     teamMode: Boolean(saved.teamMode),
     firstWinnerEnds: Boolean(saved.firstWinnerEnds),
-    turnTimerSec: [0, 10, 15, 20, 30].includes(Number(saved.turnTimerSec)) ? Number(saved.turnTimerSec) : DEFAULT_RULES.turnTimerSec,
+    turnTimerSec: [0, 10, 12, 15, 20, 30].includes(Number(saved.turnTimerSec)) ? Number(saved.turnTimerSec) : DEFAULT_RULES.turnTimerSec,
   };
 }
 
@@ -3766,7 +3766,7 @@ dom.optEnableBots?.addEventListener('change', () => {
 dom.optTurnTimer.addEventListener('change', () => {
   if (!isAuthority()) return;
   const val = Number(dom.optTurnTimer.value);
-  app.state.rules.turnTimerSec = [0, 10, 15, 20, 30].includes(val) ? val : DEFAULT_RULES.turnTimerSec;
+  app.state.rules.turnTimerSec = [0, 10, 12, 15, 20, 30].includes(val) ? val : DEFAULT_RULES.turnTimerSec;
   app.state.seq += 1;
   saveRulesToStorage();
   updateRulesSummaryPill();

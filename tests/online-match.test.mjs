@@ -143,7 +143,7 @@ async function advance(ms) {
 }
 
 async function hostMatch(...guests) {
-  const store = new Map([['royal_ludo_rules_v2', JSON.stringify({ turnTimerSec: 20 })]]);
+  const store = new Map([['royal_ludo_rules_v3', JSON.stringify({ turnTimerSec: 20 })]]);
   const app = await boot({ me: 'host', role: 'OWNER', store });
   app.people('host', ...guests);
   app.click('btn-start');
@@ -262,7 +262,7 @@ test('guests see a waiting screen while the host is gone, and the match when the
 });
 
 test('a guest can ask for a rematch, and the host sees who is ready', async () => {
-  const rules = new Map([['royal_ludo_rules_v2', JSON.stringify({ matchFormat: 'rush' })]]);
+  const rules = new Map([['royal_ludo_rules_v3', JSON.stringify({ matchFormat: 'rush' })]]);
   const app = await boot({ me: 'host', role: 'OWNER', store: rules });
   app.people('host', 'bo');
   app.click('btn-start');
@@ -294,11 +294,11 @@ test('a guest can leave mid-match, and nobody can make another player leave', as
   assert.equal(end.lastEvent.message, 'Yellow left. Red wins the match.');
 });
 
-test('new matches default to a 10s turn timer and host can change it in Settings', async () => {
+test('new matches default to a 12s turn timer and host can change it in Settings', async () => {
   const app = await boot({ me: 'host', role: 'OWNER' });
   app.people('host', 'bo');
   app.click('btn-start');
-  assert.equal(app.outbox('TURN_TIMER').at(-1).turnLeftMs, 10_000);
+  assert.equal(app.outbox('TURN_TIMER').at(-1).turnLeftMs, 12_000);
   app.$('opt-turn-timer').value = '30';
   app.$('opt-turn-timer').fire('change');
   assert.equal(app.sync().state.rules.turnTimerSec, 30);
