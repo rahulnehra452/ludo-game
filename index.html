@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <title>Ludo Pro for Free4Talk</title>
-    <link rel="icon" type="image/png" href="./icon.png?v=20261220ze" />
-    <link rel="stylesheet" href="./styles.css?v=20261220ze" />
+    <link rel="icon" type="image/png" href="./icon.png?v=20261220zf" />
+    <link rel="stylesheet" href="./styles.css?v=20261220zf" />
   </head>
   <body>
     <a class="skip-link" href="#board-heading">Skip to board</a>
@@ -133,7 +133,7 @@
             <div class="dice-zone" id="dice-zone">
               <button type="button" class="roll-btn" id="btn-roll">
                 <span class="die-face" id="die-face" aria-hidden="true"></span>
-                <img class="roll-hand-cue" id="roll-hand-cue" src="./assets/tap-hand.png?v=20261220ze" alt="" aria-hidden="true" hidden />
+                <img class="roll-hand-cue" id="roll-hand-cue" src="./assets/tap-hand.png?v=20261220zf" alt="" aria-hidden="true" hidden />
                 <span class="roll-copy sr-only">
                   <span class="roll-primary" id="roll-primary">Roll</span>
                   <span class="roll-secondary" id="roll-secondary"></span>
@@ -288,6 +288,7 @@
           <span class="dialog-turn-text" id="rules-turn-text"></span>
           <button type="button" class="primary-btn" id="btn-rules-turn">Back to board</button>
         </div>
+        <h3 class="dialog-subhead">Core rules</h3>
         <div class="rules-visual-grid">
           <div class="rules-visual-card">
             <svg viewBox="0 0 120 56" class="rules-diagram" aria-hidden="true">
@@ -300,7 +301,7 @@
               <circle cx="96" cy="28" r="10" fill="#ffffff" stroke="#16202e" stroke-width="2"/>
               <circle cx="96" cy="28" r="5" fill="#ee1d17"/>
             </svg>
-            <p class="rules-visual-caption"><strong>Roll a 6 to start</strong><br/>Bring a piece out of your yard onto the colored start square.</p>
+            <p class="rules-visual-caption"><strong>Roll a 6 to start</strong><span>Bring a piece out onto your start square.</span></p>
           </div>
 
           <div class="rules-visual-card">
@@ -312,19 +313,7 @@
               <circle cx="91" cy="28" r="5" fill="#009b3f"/>
               <text x="60" y="33" text-anchor="middle" font-size="13" font-weight="700" fill="currentColor">&amp;</text>
             </svg>
-            <p class="rules-visual-caption"><strong>Safe squares</strong><br/>Pieces on stars and colored start squares cannot be captured.</p>
-          </div>
-
-          <div class="rules-visual-card">
-            <svg viewBox="0 0 120 56" class="rules-diagram" aria-hidden="true">
-              <rect x="10" y="10" width="44" height="36" rx="4" fill="#ffffff" stroke="#6d7b8c" stroke-width="1.8"/>
-              <rect x="14" y="14" width="36" height="28" rx="4" fill="none" stroke="#a68a00" stroke-width="2.4" stroke-dasharray="6 4"/>
-              <path d="M59 28h12m-4-4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-              <rect x="76" y="10" width="36" height="36" rx="4" fill="#ffffff" stroke="#a68a00" stroke-width="3"/>
-              <circle cx="94" cy="28" r="10" fill="#f8da16" stroke="#16202e" stroke-width="2"/>
-              <circle cx="94" cy="28" r="3" fill="#16202e"/>
-            </svg>
-            <p class="rules-visual-caption"><strong>Last-move boxes</strong><br/>The <strong>dashed box</strong> marks where the piece moved from. The <strong>solid box</strong> marks where it landed.</p>
+            <p class="rules-visual-caption"><strong>Safe squares</strong><span>Stars and colored starts cannot be captured.</span></p>
           </div>
 
           <div class="rules-visual-card">
@@ -337,42 +326,51 @@
               <circle cx="92" cy="28" r="10" fill="#ee1d17" stroke="#16202e" stroke-width="2"/>
               <polygon points="92,22 97,28 92,34 87,28" fill="#ffffff"/>
             </svg>
-            <p class="rules-visual-caption"><strong>Capture &amp; send back</strong><br/>Land on a rival piece to send it back along the track to its yard and earn a bonus roll.</p>
+            <p class="rules-visual-caption"><strong>Capture &amp; bonus roll</strong><span>Send rivals back along the track to their yard.</span></p>
+          </div>
+
+          <div class="rules-visual-card">
+            <svg viewBox="0 0 120 56" class="rules-diagram" aria-hidden="true">
+              <rect x="10" y="10" width="44" height="36" rx="4" fill="#ffffff" stroke="#6d7b8c" stroke-width="1.8"/>
+              <rect x="14" y="14" width="36" height="28" rx="4" fill="none" stroke="#a68a00" stroke-width="2.4" stroke-dasharray="6 4"/>
+              <path d="M59 28h12m-4-4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              <rect x="76" y="10" width="36" height="36" rx="4" fill="#ffffff" stroke="#a68a00" stroke-width="3"/>
+              <circle cx="94" cy="28" r="10" fill="#f8da16" stroke="#16202e" stroke-width="2"/>
+              <circle cx="94" cy="28" r="3" fill="#16202e"/>
+            </svg>
+            <p class="rules-visual-caption"><strong>Last-move boxes</strong><span>Dashed = moved from. Solid = landed on.</span></p>
           </div>
         </div>
+
         <ul class="rules-list">
-          <li>Roll a 6 to bring a piece out of your yard.</li>
-          <li>Move clockwise around the board, then up your own colored lane.</li>
-          <li>Land on another player's piece to send it back to their yard.</li>
-          <li>Pieces on stars and colored start squares cannot be captured.</li>
-          <li>You need the exact number to reach the center.</li>
-          <li>A 6, a capture or a piece reaching home gives you another roll.</li>
-          <li>The first player to bring every piece home wins.</li>
+          <li>Move clockwise, then up your colored lane into the center.</li>
+          <li>You need the exact roll to finish. Rolling a <strong>6</strong>, capturing, or reaching home gives another roll.</li>
+          <li>First player to bring every piece home wins.</li>
         </ul>
-        <h3 class="dialog-subhead">Games</h3>
+
+        <h3 class="dialog-subhead">Game modes</h3>
+        <div class="rules-modes-grid">
+          <div class="rules-mode-item"><strong>Classic</strong><span>4 pieces each</span></div>
+          <div class="rules-mode-item"><strong>Fast start</strong><span>1 piece starts on track</span></div>
+          <div class="rules-mode-item"><strong>Sprint</strong><span>2 pieces each</span></div>
+          <div class="rules-mode-item"><strong>5 minutes</strong><span>Most points wins (2x in last minute)</span></div>
+        </div>
+
+        <h3 class="dialog-subhead">Timer &amp; connection</h3>
         <ul class="rules-list">
-          <li><strong>Classic</strong>: 4 pieces each.</li>
-          <li><strong>Fast start</strong>: one piece starts on the track.</li>
-          <li><strong>Sprint</strong>: 2 pieces each.</li>
-          <li><strong>5 minutes</strong>: 1 point per step, 15 for a capture, 25 for a piece home, 50 for all of them. Points count double in the last minute. Most points wins, even if someone else gets home first.</li>
+          <li>Turn clock (10s default, editable in Settings) never pauses. Timeouts auto-play.</li>
+          <li>Disconnected players get 20 seconds to return before their turns are skipped.</li>
         </ul>
-        <h3 class="dialog-subhead">Time and connection</h3>
-        <ul class="rules-list">
-          <li>The turn clock never pauses, including while this window is open. When it runs out, the game plays for you.</li>
-          <li>If you lose connection you have 20 seconds to return. After that your turns are skipped until you are back.</li>
-        </ul>
-        <h3 class="dialog-subhead">Dice</h3>
-        <ul class="rules-list">
-          <li>Everyone gets the same share of each number over a match.</li>
-          <li>The order is random, but leans toward rolls that free a stuck piece, bring one home, escape danger or follow one 6 with another.</li>
-          <li>It adapts to the match. When play is quiet, players behind get better chances to catch the leader or take revenge. After several big moments it settles down.</li>
-          <li>When someone is close to winning, players left behind get a better chance to leave the yard and bring a piece home. No roll is ever forced.</li>
-          <li>The same rules apply to every seat, including bots.</li>
-        </ul>
-        <h3 class="dialog-subhead">Keyboard</h3>
-        <ul class="rules-list">
-          <li>Space or R rolls. Keys 1 to 4 move that piece. Escape closes a window.</li>
-        </ul>
+
+        <h3 class="dialog-subhead">Fair dice</h3>
+        <p class="rules-summary-note">Everyone gets the same share of each number over a match. Rolls stay unpredictable while keeping games lively — freeing stuck pieces and giving trailing players fair comeback chances. Same rules apply to every seat, including bots.</p>
+
+        <h3 class="dialog-subhead">Shortcuts</h3>
+        <div class="rules-keys">
+          <span><kbd>Space</kbd> / <kbd>R</kbd> Roll</span>
+          <span><kbd>1</kbd>–<kbd>4</kbd> Move piece</span>
+          <span><kbd>Esc</kbd> Close</span>
+        </div>
       </div>
     </dialog>
 
@@ -509,6 +507,6 @@
 
     <div class="sr-only" id="live-announcer" aria-live="polite" aria-atomic="true"></div>
 
-    <script type="module" src="./js/app.js?v=20261220ze"></script>
+    <script type="module" src="./js/app.js?v=20261220zf"></script>
   </body>
 </html>
