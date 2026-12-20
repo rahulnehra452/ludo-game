@@ -28,10 +28,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220zn';
-import { createBoardRenderer } from './ui-board.js?v=20261220zn';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zn';
-import { createSoundEngine } from './sound.js?v=20261220zn';
+} from './ludo-engine.js?v=20261220zo';
+import { createBoardRenderer } from './ui-board.js?v=20261220zo';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zo';
+import { createSoundEngine } from './sound.js?v=20261220zo';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -1975,7 +1975,7 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
 
   app.rollingAnim = true;
   dom.btnRoll.disabled = true;
-  dom.dieFace.classList.remove('is-six', 'is-miss', 'is-land', 'is-flip-a', 'is-flip-b', 'is-cube-active');
+  dom.dieFace.classList.remove('is-six', 'is-miss', 'is-land', 'is-flip-a', 'is-flip-b', 'is-cube-active', 'is-waiting-roll');
   dom.dieFace.classList.add('is-rolling');
   if (!quickFinish) {
     sound.playDiceShake(suspense);
@@ -1994,19 +1994,20 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
     );
     if (useSimpleMobileRoll) {
       // Single-layer GPU roll avoids preserve-3d z-order tearing in mobile WebViews/iframes.
+      const mobileDur = quickFinish ? (isTense ? 340 : 250) : (isTense ? 700 : 630);
       const intervals = quickFinish
-        ? (isTense ? [75, 100, 125, 160] : [75, 105, 140])
-        : (isTense ? [62, 70, 80, 92, 108, 128, 152, 208] : [58, 66, 74, 86, 102, 120, 144, 170]);
+        ? (isTense ? [52, 72, 96, 120] : [55, 80, 115])
+        : (isTense ? [42, 48, 58, 70, 86, 104, 128, 164] : [38, 44, 52, 64, 78, 96, 118, 140]);
       if (typeof dom.dieFace.animate === 'function') {
         dom.dieFace.animate(
           [
-            { transform: 'translate3d(0,0,0) rotate(0deg) scale(0.94)' },
-            { transform: 'translate3d(0,-6px,0) rotate(18deg) scale(1.04)', offset: 0.25 },
-            { transform: 'translate3d(0,-2px,0) rotate(-14deg) scale(0.97)', offset: 0.52 },
-            { transform: 'translate3d(0,-5px,0) rotate(10deg) scale(1.02)', offset: 0.78 },
+            { transform: 'translate3d(0,-5px,0) rotate(-14deg) scale(0.92)' },
+            { transform: 'translate3d(0,-8px,0) rotate(16deg) scale(1.04)', offset: 0.2 },
+            { transform: 'translate3d(0,-2px,0) rotate(-13deg) scale(0.97)', offset: 0.48 },
+            { transform: 'translate3d(0,-5px,0) rotate(9deg) scale(1.02)', offset: 0.76 },
             { transform: 'translate3d(0,0,0) rotate(0deg) scale(1)' },
           ],
-          { duration: spinMs, easing: 'ease-out' }
+          { duration: mobileDur, easing: 'cubic-bezier(0.2, 0.75, 0.35, 1)' }
         );
       }
       let lastFace = 0;
@@ -2144,7 +2145,7 @@ function handleRollRequest() {
       stopTurnTimer();
       app.rollingAnim = true;
       dom.btnRoll.disabled = true;
-      dom.dieFace.classList.add('is-rolling');
+      dom.dieFace.classList.add('is-rolling', 'is-waiting-roll');
       bridge.sendTcp(ownerId, { type: 'ROLL_DICE' });
       startGuestRollRecovery();
     }
