@@ -28,10 +28,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220zo';
-import { createBoardRenderer } from './ui-board.js?v=20261220zo';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zo';
-import { createSoundEngine } from './sound.js?v=20261220zo';
+} from './ludo-engine.js?v=20261220zp';
+import { createBoardRenderer } from './ui-board.js?v=20261220zp';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zp';
+import { createSoundEngine } from './sound.js?v=20261220zp';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -945,9 +945,11 @@ function getProfileElement(type, id, styleKey) {
       : app.theme === 'dark'
         ? '#F4F7FB'
         : '#16202E';
+  const isVictory = styleKey === 'victory';
+  const avatarPx = isVictory ? '80px' : '28px';
   const node =
     type === 'avatar'
-      ? bridge.createClientIframe('avatar', id, { width: '28px', height: '28px' })
+      ? bridge.createClientIframe('avatar', id, { width: avatarPx, height: avatarPx })
       : bridge.createClientIframe('name', id, {
           fontSize: isTurn ? '18px' : isCorner ? '12px' : '13px',
           fontWeight: isTurn || isCorner ? '700' : '600',
@@ -3229,6 +3231,7 @@ function renderVictoryDialog() {
   dom.standingsList.innerHTML = '';
   app.state.rankings.forEach((color, idx) => {
     const meta = COLOR_META[color];
+    const seat = app.state.seats[color];
     const li = document.createElement('li');
     li.className = `standing-row${idx === 0 ? ' is-winner' : ''}`;
 
@@ -3239,9 +3242,24 @@ function renderVictoryDialog() {
     emblem.className = `seat-emblem seat-emblem--${color}`;
     emblem.setAttribute('aria-hidden', 'true');
     emblem.innerHTML = renderShapeSvg(meta.shape);
-    const name = document.createElement('span');
-    name.className = 'standing-name';
-    name.textContent = seatDisplayName(color);
+
+    li.appendChild(rank);
+    li.appendChild(emblem);
+    if (seat?.type === 'human' && app.mode === 'f4t' && seat.ownerId) {
+      const av = document.createElement('span');
+      av.className = 'player-avatar-slot';
+      av.appendChild(getProfileElement('avatar', seat.ownerId, 'standing'));
+      li.appendChild(av);
+      const name = document.createElement('span');
+      name.className = 'standing-name player-name-slot';
+      name.appendChild(getProfileElement('name', seat.ownerId, 'standing'));
+      li.appendChild(name);
+    } else {
+      const name = document.createElement('span');
+      name.className = 'standing-name';
+      name.textContent = seatDisplayName(color);
+      li.appendChild(name);
+    }
     const caps = document.createElement('span');
     caps.className = 'standing-captures';
     const capNum = app.state.capturesCount[color] || 0;
@@ -3250,9 +3268,6 @@ function renderVictoryDialog() {
       ? `${scoreVal} pts · ${capNum} capture${capNum === 1 ? '' : 's'}`
       : `${capNum} capture${capNum === 1 ? '' : 's'}`;
 
-    li.appendChild(rank);
-    li.appendChild(emblem);
-    li.appendChild(name);
     li.appendChild(caps);
     dom.standingsList.appendChild(li);
   });
