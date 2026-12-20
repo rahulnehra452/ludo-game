@@ -28,10 +28,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220zc';
-import { createBoardRenderer } from './ui-board.js?v=20261220zc';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zc';
-import { createSoundEngine } from './sound.js?v=20261220zc';
+} from './ludo-engine.js?v=20261220zd';
+import { createBoardRenderer } from './ui-board.js?v=20261220zd';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zd';
+import { createSoundEngine } from './sound.js?v=20261220zd';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -1980,25 +1980,41 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
     const cube = dom.dieFace.querySelector?.('.die-cube');
     if (cube?.style) {
       const [baseX, baseY] = DIE_FACE_ANGLES[finalValue] || [0, 0];
-      const turnsX = quickFinish ? 1 : 2;
-      const turnsY = quickFinish ? 1 : 2;
+      const swapAxes = Math.random() < 0.5;
+      const turnsX = quickFinish ? 1 : (swapAxes ? 2 : 1);
+      const turnsY = quickFinish ? 1 : (swapAxes ? 1 : 2);
       const dirX = Math.random() < 0.5 ? 1 : -1;
       const dirY = Math.random() < 0.5 ? 1 : -1;
       const endX = baseX + dirX * turnsX * 360;
       const endY = baseY + dirY * turnsY * 360;
-      cube.style.transition = 'none';
-      cube.style.transform = `translate3d(0, 0, 0) scale(1) rotateX(0deg) rotateY(0deg)`;
-      const startSpin = () => {
-        if (token !== app.diceRollToken) return;
-        cube.style.transition = `transform ${spinMs}ms cubic-bezier(0.22, 0.9, 0.25, 1)`;
-        cube.style.transform = `translate3d(0, 0, 0) scale(1) rotateX(${endX}deg) rotateY(${endY}deg)`;
-      };
-      if (typeof window.requestAnimationFrame === 'function') {
-        window.requestAnimationFrame(() => window.requestAnimationFrame(startSpin));
+      const midX = Math.round(endX * 0.68);
+      const midY = Math.round(endY * 0.64);
+      const startFrame = `translate3d(0, 0, 0) scale(0.96) rotateX(0deg) rotateY(0deg)`;
+      const midFrame = `translate3d(0, -7px, 0) scale(0.88) rotateX(${midX}deg) rotateY(${midY}deg)`;
+      const endFrame = `translate3d(0, 0, 0) scale(1) rotateX(${endX}deg) rotateY(${endY}deg)`;
+      if (typeof cube.animate === 'function') {
+        cube.style.transform = endFrame;
+        const anim = cube.animate(
+          [
+            { transform: startFrame },
+            { transform: midFrame, offset: 0.55 },
+            { transform: endFrame },
+          ],
+          {
+            duration: spinMs,
+            easing: 'cubic-bezier(0.18, 0.72, 0.28, 1)',
+            fill: 'forwards',
+          }
+        );
+        await Promise.race([
+          anim.finished.catch(() => {}),
+          new Promise((r) => window.setTimeout(r, spinMs + 60)),
+        ]);
       } else {
-        startSpin();
+        cube.style.transition = `transform ${spinMs}ms cubic-bezier(0.18, 0.72, 0.28, 1)`;
+        cube.style.transform = endFrame;
+        await new Promise((r) => window.setTimeout(r, spinMs + 40));
       }
-      await new Promise((r) => window.setTimeout(r, spinMs + 40));
     } else {
       await new Promise((r) => window.setTimeout(r, 120));
     }
