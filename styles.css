@@ -188,6 +188,15 @@ input:disabled {
   text-decoration: none;
 }
 
+button,
+select,
+.token-hit-btn,
+.roll-btn,
+.react-btn {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
 .skip-link:focus {
   left: 12px;
 }
@@ -829,7 +838,6 @@ input:disabled {
   user-select: none;
   z-index: 4;
   transform-origin: 18% 82%;
-  filter: drop-shadow(0 4px 6px rgba(15, 23, 42, 0.22));
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1130,7 +1138,9 @@ input:disabled {
   width: 100%;
   border-radius: 999px;
   background: var(--accent-solid);
-  transition: width 220ms linear, background-color 180ms ease;
+  transform-origin: left center;
+  will-change: transform;
+  transition: transform 160ms linear, background-color 180ms ease;
 }
 
 .turn-timer.is-warning .turn-timer-fill {

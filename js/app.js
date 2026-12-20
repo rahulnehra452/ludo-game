@@ -28,10 +28,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220zk';
-import { createBoardRenderer } from './ui-board.js?v=20261220zk';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zk';
-import { createSoundEngine } from './sound.js?v=20261220zk';
+} from './ludo-engine.js?v=20261220zl';
+import { createBoardRenderer } from './ui-board.js?v=20261220zl';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zl';
+import { createSoundEngine } from './sound.js?v=20261220zl';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -671,7 +671,7 @@ function updateTurnTimerBar() {
 
   dom.turnTimer.hidden = false;
   dom.turnTimerVal.textContent = `${remainSec}s`;
-  dom.turnTimerFill.style.width = `${pct.toFixed(1)}%`;
+  dom.turnTimerFill.style.transform = `scaleX(${(pct / 100).toFixed(4)})`;
   dom.turnTimer.classList.toggle('is-warning', remainSec <= 6 && remainSec > 3);
   dom.turnTimer.classList.toggle('is-urgent', remainSec <= 3);
   if (app.turnTimerVal !== remainSec) {

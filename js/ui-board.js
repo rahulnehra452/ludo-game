@@ -20,7 +20,7 @@ import {
   getRollStakes,
   isHomeUnlocked,
   isTokenShielded,
-} from './ludo-engine.js?v=20261220zk';
+} from './ludo-engine.js?v=20261220zl';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -187,15 +187,6 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
     el('stop', { offset: '100%', 'stop-color': pal.deep }, grad);
   }
 
-  const pinShadow = el('filter', { id: 'pin-drop', x: '-45%', y: '-65%', width: '190%', height: '210%' }, defs);
-  el('feDropShadow', {
-    dx: 0,
-    dy: 0.08,
-    stdDeviation: 0.055,
-    'flood-color': '#101824',
-    'flood-opacity': 0.36,
-  }, pinShadow);
-
   const staticLayer = el('g', { id: 'board-static', 'clip-path': 'url(#board-grid-clip)' }, svg);
   const staticRotLayer = el('g', { id: 'board-static-rot' }, staticLayer);
   const lastMoveLayer = el('g', { id: 'board-last-move' }, svg);
@@ -341,7 +332,14 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
         'stroke-width': 0.085,
       }, g);
 
-      const pin = el('g', { filter: 'url(#pin-drop)' }, g);
+      const pin = el('g', {}, g);
+      el('ellipse', {
+        cx: 0,
+        cy: 0.16,
+        rx: 0.24,
+        ry: 0.08,
+        fill: 'rgba(16,24,36,0.24)',
+      }, pin);
       el('path', {
         d: 'M0,0.16 C-0.29,-0.14 -0.35,-0.34 -0.35,-0.49 A0.35,0.35 0 1,1 0.35,-0.49 C0.35,-0.34 0.29,-0.14 0,0.16 Z',
         fill: 'url(#pin-metal)',
@@ -826,8 +824,10 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
   };
 
   const renderCornerHud = (state) => {
-    cornerLayer.innerHTML = '';
-    if (!state || state.phase === 'lobby') return;
+    if (!state || state.phase === 'lobby') {
+      cornerLayer.innerHTML = '';
+      return;
+    }
 
     const yardCenters = {
       ruby: [3, 3],
@@ -835,20 +835,37 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
       saffron: [12, 12],
       sapphire: [3, 12],
     };
+    const existing = new Map();
+    for (const pill of [...cornerLayer.children]) {
+      if (pill.dataset?.color) existing.set(pill.dataset.color, pill);
+    }
+    const kept = new Set();
+
     for (const color of COLORS) {
       const seat = state.seats[color];
       if (!seat || seat.type === 'empty') continue;
+      kept.add(color);
       const [rcx, rcy] = rot(...yardCenters[color]);
       const isLeft = rcx < 7.5;
       const isTop = rcy < 7.5;
       const isCurrent = state.phase === 'playing' && state.currentColor === color;
+      const crownSvg = callbacks.getCornerCrownSvg ? callbacks.getCornerCrownSvg(color) : '';
+      const labelText = callbacks.getSeatLabel ? callbacks.getSeatLabel(color) : COLOR_META[color].name;
+      const key = `${seat.type}:${seat.ownerId || ''}:${isCurrent ? 1 : 0}:${crownSvg ? 1 : 0}:${isLeft ? 1 : 0}:${isTop ? 1 : 0}:${labelText}`;
 
-      const pill = document.createElement('div');
+      let pill = existing.get(color);
+      if (pill && pill.dataset.key === key) {
+        continue;
+      }
+      if (pill) pill.remove();
+
+      pill = document.createElement('div');
+      pill.dataset.color = color;
+      pill.dataset.key = key;
       pill.className = `board-corner-pill board-corner-pill--${color}${isCurrent ? ' is-active' : ''}`;
       pill.style.left = `${((isLeft ? 3.0 : 12.0) / 15) * 100}%`;
       pill.style.top = `${((isTop ? 0.48 : 14.52) / 15) * 100}%`;
 
-      const crownSvg = callbacks.getCornerCrownSvg ? callbacks.getCornerCrownSvg(color) : '';
       if (crownSvg) {
         const crownEl = document.createElement('span');
         crownEl.className = 'corner-pill-crown';
@@ -862,13 +879,16 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
       if (customNode) {
         nameEl.appendChild(customNode);
       } else {
-        nameEl.textContent = callbacks.getSeatLabel ? callbacks.getSeatLabel(color) : COLOR_META[color].name;
+        nameEl.textContent = labelText;
       }
       pill.appendChild(nameEl);
 
       cornerLayer.appendChild(pill);
     }
 
+    for (const [color, pill] of existing.entries()) {
+      if (!kept.has(color)) pill.remove();
+    }
   };
 
   const renderStakesAndShields = (state, colorStacks = []) => {
