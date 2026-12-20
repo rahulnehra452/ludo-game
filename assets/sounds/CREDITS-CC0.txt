@@ -24,7 +24,8 @@ Kenney Casino Audio / Music Jingles updated selections (CC0 1.0):
 - six-chime.mp3    <- retained existing Rolled a 6 chime
 - safe-chime.mp3   <- jingles_PIZZA16.ogg (Safe Star)
 - home-chime.mp3   <- jingles_SAX02.ogg (Home Goal)
-- victory.mp3      <- jingles_HIT11.ogg (Victory)
+- victory.mp3      <- "Electronic Victory Sound" by yokomatsuko (Freesound #856038, CC0 1.0)
+  https://freesound.org/people/yokomatsuko/sounds/856038/
 - forfeit.mp3      <- jingles_SAX01.ogg (Triple-6 Forfeit)
 - turn-alert.mp3   <- jingles_PIZZA04.ogg (Turn Alert)
 

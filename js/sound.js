@@ -14,7 +14,7 @@ const CLIP_FILES = {
   sixChime: './assets/sounds/six-chime.mp3',
   safeChime: './assets/sounds/safe-chime.mp3',
   homeChime: './assets/sounds/home-chime.mp3',
-  victory: './assets/sounds/victory.mp3',
+  victory: './assets/sounds/victory.mp3?v=20261220zj',
   forfeit: './assets/sounds/forfeit.mp3',
   turnAlert: './assets/sounds/turn-alert.mp3',
 };
