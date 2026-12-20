@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <title>Ludo Pro for Free4Talk</title>
-    <link rel="icon" type="image/png" href="./icon.png?v=20261220zd" />
-    <link rel="stylesheet" href="./styles.css?v=20261220zd" />
+    <link rel="icon" type="image/png" href="./icon.png?v=20261220ze" />
+    <link rel="stylesheet" href="./styles.css?v=20261220ze" />
   </head>
   <body>
     <a class="skip-link" href="#board-heading">Skip to board</a>
@@ -133,7 +133,7 @@
             <div class="dice-zone" id="dice-zone">
               <button type="button" class="roll-btn" id="btn-roll">
                 <span class="die-face" id="die-face" aria-hidden="true"></span>
-                <img class="roll-hand-cue" id="roll-hand-cue" src="./assets/tap-hand.png?v=20261220zd" alt="" aria-hidden="true" hidden />
+                <img class="roll-hand-cue" id="roll-hand-cue" src="./assets/tap-hand.png?v=20261220ze" alt="" aria-hidden="true" hidden />
                 <span class="roll-copy sr-only">
                   <span class="roll-primary" id="roll-primary">Roll</span>
                   <span class="roll-secondary" id="roll-secondary"></span>
@@ -287,6 +287,58 @@
         <div class="dialog-turn" id="rules-turn" hidden>
           <span class="dialog-turn-text" id="rules-turn-text"></span>
           <button type="button" class="primary-btn" id="btn-rules-turn">Back to board</button>
+        </div>
+        <div class="rules-visual-grid">
+          <div class="rules-visual-card">
+            <svg viewBox="0 0 120 56" class="rules-diagram" aria-hidden="true">
+              <rect x="6" y="10" width="36" height="36" rx="6" fill="#ffffff" stroke="#16202e" stroke-width="2.5"/>
+              <circle cx="16" cy="19" r="3.4" fill="#16202e"/><circle cx="32" cy="19" r="3.4" fill="#16202e"/>
+              <circle cx="16" cy="28" r="3.4" fill="#16202e"/><circle cx="32" cy="28" r="3.4" fill="#16202e"/>
+              <circle cx="16" cy="37" r="3.4" fill="#16202e"/><circle cx="32" cy="37" r="3.4" fill="#16202e"/>
+              <path d="M48 28h22m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+              <rect x="78" y="10" width="36" height="36" rx="5" fill="#ee1d17" stroke="#16202e" stroke-width="2"/>
+              <circle cx="96" cy="28" r="10" fill="#ffffff" stroke="#16202e" stroke-width="2"/>
+              <circle cx="96" cy="28" r="5" fill="#ee1d17"/>
+            </svg>
+            <p class="rules-visual-caption"><strong>Roll a 6 to start</strong><br/>Bring a piece out of your yard onto the colored start square.</p>
+          </div>
+
+          <div class="rules-visual-card">
+            <svg viewBox="0 0 120 56" class="rules-diagram" aria-hidden="true">
+              <rect x="10" y="10" width="38" height="36" rx="4" fill="#ffffff" stroke="#6d7b8c" stroke-width="1.8"/>
+              <polygon points="29,16 32.5,24 41,24.8 34.5,30.5 36.4,39 29,34.5 21.6,39 23.5,30.5 17,24.8 25.5,24" fill="none" stroke="#16202e" stroke-width="2" stroke-linejoin="round"/>
+              <rect x="72" y="10" width="38" height="36" rx="4" fill="#009b3f" stroke="#16202e" stroke-width="1.8"/>
+              <circle cx="91" cy="28" r="10" fill="#ffffff" stroke="#16202e" stroke-width="2"/>
+              <circle cx="91" cy="28" r="5" fill="#009b3f"/>
+              <text x="60" y="33" text-anchor="middle" font-size="13" font-weight="700" fill="currentColor">&amp;</text>
+            </svg>
+            <p class="rules-visual-caption"><strong>Safe squares</strong><br/>Pieces on stars and colored start squares cannot be captured.</p>
+          </div>
+
+          <div class="rules-visual-card">
+            <svg viewBox="0 0 120 56" class="rules-diagram" aria-hidden="true">
+              <rect x="10" y="10" width="44" height="36" rx="4" fill="#ffffff" stroke="#6d7b8c" stroke-width="1.8"/>
+              <rect x="14" y="14" width="36" height="28" rx="4" fill="none" stroke="#a68a00" stroke-width="2.4" stroke-dasharray="6 4"/>
+              <path d="M59 28h12m-4-4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              <rect x="76" y="10" width="36" height="36" rx="4" fill="#ffffff" stroke="#a68a00" stroke-width="3"/>
+              <circle cx="94" cy="28" r="10" fill="#f8da16" stroke="#16202e" stroke-width="2"/>
+              <circle cx="94" cy="28" r="3" fill="#16202e"/>
+            </svg>
+            <p class="rules-visual-caption"><strong>Last-move boxes</strong><br/>The <strong>dashed box</strong> marks where the piece moved from. The <strong>solid box</strong> marks where it landed.</p>
+          </div>
+
+          <div class="rules-visual-card">
+            <svg viewBox="0 0 120 56" class="rules-diagram" aria-hidden="true">
+              <rect x="10" y="10" width="36" height="36" rx="4" fill="#ffffff" stroke="#6d7b8c" stroke-width="1.8"/>
+              <circle cx="28" cy="28" r="9.5" fill="#f8da16" stroke="#16202e" stroke-width="2"/>
+              <circle cx="28" cy="28" r="2.6" fill="#16202e"/>
+              <path d="M50 28h18m-5-5 5 5-5 5" fill="none" stroke="#ee1d17" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+              <rect x="74" y="10" width="36" height="36" rx="4" fill="#ffffff" stroke="#6d7b8c" stroke-width="1.8"/>
+              <circle cx="92" cy="28" r="10" fill="#ee1d17" stroke="#16202e" stroke-width="2"/>
+              <polygon points="92,22 97,28 92,34 87,28" fill="#ffffff"/>
+            </svg>
+            <p class="rules-visual-caption"><strong>Capture &amp; send back</strong><br/>Land on a rival piece to send it back along the track to its yard and earn a bonus roll.</p>
+          </div>
         </div>
         <ul class="rules-list">
           <li>Roll a 6 to bring a piece out of your yard.</li>
@@ -457,6 +509,6 @@
 
     <div class="sr-only" id="live-announcer" aria-live="polite" aria-atomic="true"></div>
 
-    <script type="module" src="./js/app.js?v=20261220zd"></script>
+    <script type="module" src="./js/app.js?v=20261220ze"></script>
   </body>
 </html>
