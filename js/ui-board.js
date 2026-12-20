@@ -20,7 +20,7 @@ import {
   getRollStakes,
   isHomeUnlocked,
   isTokenShielded,
-} from './ludo-engine.js?v=20261220zl';
+} from './ludo-engine.js?v=20261220zm';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -1245,12 +1245,12 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
       }
       const startTime = performance.now();
       const maxIdx = waypoints.length - 1;
-      const tick = (now) => {
+      const tick = (now, stalled) => {
         if (token !== animToken) {
           resolve();
           return;
         }
-        const t = Math.min(1, (now - startTime) / durationMs);
+        const t = stalled ? 1 : Math.min(1, (now - startTime) / durationMs);
         // Smooth steady speed along every reverse track cell (no mid-path warp or high-frequency flicker)
         const eased = t < 0.08
           ? (t / 0.08) * 0.05
@@ -1264,14 +1264,16 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
         const y = y0 + (y1 - y0) * frac;
         const lift = Math.sin(t * Math.PI) * 0.22;
         const scale = 0.94 + Math.sin(t * Math.PI) * 0.04;
-        node.setAttribute('transform', `translate(${x.toFixed(3)} ${(y - lift).toFixed(3)}) scale(${scale.toFixed(3)})`);
+        setTransform(node, x, y - lift, scale, scale);
         if (t < 1) {
-          window.requestAnimationFrame(tick);
+          nextFrame(tick);
         } else {
+          const [ex, ey] = waypoints[maxIdx];
+          setTransform(node, ex, ey, 0.94, 0.94);
           resolve();
         }
       };
-      window.requestAnimationFrame(tick);
+      nextFrame(tick);
     });
 
   const animateMove = async (color, tokenIndex, fromPos, toPos, onStepSound, opts = {}) => {
@@ -1291,109 +1293,112 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
 
     const myToken = ++animToken;
     animating = true;
-    overlay.innerHTML = '';
-    highlightLayer.innerHTML = '';
-    previewLayer.innerHTML = '';
-    stakesLayer.innerHTML = '';
-    tokensLayer.appendChild(node);
+    try {
+      overlay.innerHTML = '';
+      highlightLayer.innerHTML = '';
+      previewLayer.innerHTML = '';
+      stakesLayer.innerHTML = '';
+      tokensLayer.appendChild(node);
 
-    const pal = PIECE_PALETTE[color];
-    let [curX, curY] = rot(...getTokenGridCoords(color, tokenIndex, fromPos));
-    if (fromPos < 0) curY += 0.16;
-    const isEntering = fromPos < 0 && toPos === 0;
-    const isHighPayoff = Boolean(
-      (opts.captured && opts.captured.length > 0) ||
-      opts.finishedToken ||
-      opts.suspense === 'clutch'
-    );
+      const pal = PIECE_PALETTE[color];
+      let [curX, curY] = rot(...getTokenGridCoords(color, tokenIndex, fromPos));
+      if (fromPos < 0) curY += 0.16;
+      const isEntering = fromPos < 0 && toPos === 0;
+      const isHighPayoff = Boolean(
+        (opts.captured && opts.captured.length > 0) ||
+        opts.finishedToken ||
+        opts.suspense === 'clutch'
+      );
 
-    if (isEntering) {
-      const [tx, ty] = path[0];
-      await animateArc(node, curX, curY, tx, ty, 0.85, 0.96, 340, myToken);
-      if (myToken !== animToken) return false;
-      onStepSound?.(0);
-      spawnRipple(tx, ty, pal.fill, 0.78);
-      await squashBounce(node, tx, ty, 0.96, myToken);
-      if (myToken !== animToken) return false;
-    } else {
-      for (let i = 0; i < path.length; i += 1) {
+      if (isEntering) {
+        const [tx, ty] = path[0];
+        await animateArc(node, curX, curY, tx, ty, 0.85, 0.96, 340, myToken);
         if (myToken !== animToken) return false;
-        const [tx, ty] = path[i];
-        const isLast = i === path.length - 1;
-        const isCrescendo = isHighPayoff && i >= Math.max(0, path.length - 2);
-        const targetScale = toPos === FINISH_POS && isLast ? 0.64 : 0.96;
-        const hopLift = isCrescendo ? 0.62 : 0.38;
-        const hopDur = isCrescendo ? 210 : 150;
-        await animateArc(node, curX, curY, tx, ty, hopLift, targetScale, hopDur, myToken);
+        onStepSound?.(0);
+        spawnRipple(tx, ty, pal.fill, 0.78);
+        await squashBounce(node, tx, ty, 0.96, myToken);
         if (myToken !== animToken) return false;
-        onStepSound?.(i);
-        if (isLast) {
-          spawnRipple(tx, ty, pal.fill, isHighPayoff ? 0.82 : 0.66);
-          await squashBounce(node, tx, ty, targetScale, myToken);
+      } else {
+        for (let i = 0; i < path.length; i += 1) {
           if (myToken !== animToken) return false;
+          const [tx, ty] = path[i];
+          const isLast = i === path.length - 1;
+          const isCrescendo = isHighPayoff && i >= Math.max(0, path.length - 2);
+          const targetScale = toPos === FINISH_POS && isLast ? 0.64 : 0.96;
+          const hopLift = isCrescendo ? 0.62 : 0.38;
+          const hopDur = isCrescendo ? 210 : 150;
+          await animateArc(node, curX, curY, tx, ty, hopLift, targetScale, hopDur, myToken);
+          if (myToken !== animToken) return false;
+          onStepSound?.(i);
+          if (isLast) {
+            spawnRipple(tx, ty, pal.fill, isHighPayoff ? 0.82 : 0.66);
+            await squashBounce(node, tx, ty, targetScale, myToken);
+            if (myToken !== animToken) return false;
+          }
+          curX = tx;
+          curY = ty;
         }
-        curX = tx;
-        curY = ty;
+      }
+
+      // Handle capture dramatic sequence (hitstop + burst + shake + victim flies back to yard)
+      const [endX, endY] = path[path.length - 1];
+      if (opts.captured && opts.captured.length > 0) {
+        opts.onCapture?.();
+        spawnBurst(endX, endY, 'capture', pal.fill);
+        triggerShake();
+        await new Promise((r) => window.setTimeout(r, 95));
+        if (myToken !== animToken) return false;
+
+        const capturedFrom = Array.isArray(opts.capturedFrom) ? opts.capturedFrom : [];
+        const attackGlobal = toPos >= 0 && toPos < HOME_COL_START
+          ? (COLOR_META[color].startIndex + toPos) % 52
+          : -1;
+        const returnJobs = opts.captured.map((hit) => {
+          const vNode = tokenNodes.get(`${hit.color}-${hit.tokenIndex}`);
+          if (!vNode) return Promise.resolve();
+          vNode.style.display = '';
+          tokensLayer.appendChild(vNode);
+          const rec = capturedFrom.find(
+            (item) => item && item.color === hit.color && item.tokenIndex === hit.tokenIndex
+          );
+          const victimStartPos = rec && typeof rec.fromPos === 'number'
+            ? rec.fromPos
+            : attackGlobal >= 0
+              ? (attackGlobal - COLOR_META[hit.color].startIndex + 52) % 52
+              : -1;
+          const [hx, hy] = rot(...getTokenGridCoords(hit.color, hit.tokenIndex, -1));
+          if (victimStartPos >= 0 && victimStartPos < HOME_COL_START) {
+            const waypoints = [];
+            for (let p = victimStartPos; p >= 0; p -= 1) {
+              waypoints.push(rot(...getTokenGridCoords(hit.color, hit.tokenIndex, p)));
+            }
+            const trackDur = Math.max(450, Math.min(1350, Math.round(victimStartPos * 32)));
+            const [sx, sy] = waypoints[waypoints.length - 1];
+            const run = waypoints.length >= 2
+              ? animateReturnPath(vNode, waypoints, trackDur, myToken)
+              : Promise.resolve();
+            return run
+              .then(() => (myToken === animToken ? animateArc(vNode, sx, sy, hx, hy + 0.16, 0.5, 0.84, 240, myToken) : null))
+              .then(() => (myToken === animToken ? squashBounce(vNode, hx, hy + 0.16, 0.84, myToken) : null));
+          }
+          return animateArc(vNode, endX, endY, hx, hy + 0.16, 1.15, 0.84, 260, myToken).then(() =>
+            squashBounce(vNode, hx, hy + 0.16, 0.84, myToken)
+          );
+        });
+        await Promise.all(returnJobs);
+        if (myToken !== animToken) return false;
+      } else if (opts.finishedToken) {
+        spawnBurst(endX, endY, 'home', pal.fill);
+      } else if (opts.landedSafe) {
+        spawnBurst(endX, endY, 'safe', '#F8DA16');
+      }
+
+      return myToken === animToken;
+    } finally {
+      if (myToken === animToken) {
+        animating = false;
       }
     }
-
-    // Handle capture dramatic sequence (hitstop + burst + shake + victim flies back to yard)
-    const [endX, endY] = path[path.length - 1];
-    if (opts.captured && opts.captured.length > 0) {
-      opts.onCapture?.();
-      spawnBurst(endX, endY, 'capture', pal.fill);
-      triggerShake();
-      await new Promise((r) => window.setTimeout(r, 95));
-      if (myToken !== animToken) return false;
-
-      const capturedFrom = Array.isArray(opts.capturedFrom) ? opts.capturedFrom : [];
-      const attackGlobal = toPos >= 0 && toPos < HOME_COL_START
-        ? (COLOR_META[color].startIndex + toPos) % 52
-        : -1;
-      const returnJobs = opts.captured.map((hit) => {
-        const vNode = tokenNodes.get(`${hit.color}-${hit.tokenIndex}`);
-        if (!vNode) return Promise.resolve();
-        vNode.style.display = '';
-        tokensLayer.appendChild(vNode);
-        const rec = capturedFrom.find(
-          (item) => item && item.color === hit.color && item.tokenIndex === hit.tokenIndex
-        );
-        const victimStartPos = rec && typeof rec.fromPos === 'number'
-          ? rec.fromPos
-          : attackGlobal >= 0
-            ? (attackGlobal - COLOR_META[hit.color].startIndex + 52) % 52
-            : -1;
-        const [hx, hy] = rot(...getTokenGridCoords(hit.color, hit.tokenIndex, -1));
-        if (victimStartPos >= 0 && victimStartPos < HOME_COL_START) {
-          const waypoints = [];
-          for (let p = victimStartPos; p >= 0; p -= 1) {
-            waypoints.push(rot(...getTokenGridCoords(hit.color, hit.tokenIndex, p)));
-          }
-          const trackDur = Math.max(450, Math.min(1350, Math.round(victimStartPos * 32)));
-          const [sx, sy] = waypoints[waypoints.length - 1];
-          const run = waypoints.length >= 2
-            ? animateReturnPath(vNode, waypoints, trackDur, myToken)
-            : Promise.resolve();
-          return run
-            .then(() => (myToken === animToken ? animateArc(vNode, sx, sy, hx, hy + 0.16, 0.5, 0.84, 240, myToken) : null))
-            .then(() => (myToken === animToken ? squashBounce(vNode, hx, hy + 0.16, 0.84, myToken) : null));
-        }
-        return animateArc(vNode, endX, endY, hx, hy + 0.16, 1.15, 0.84, 260, myToken).then(() =>
-          squashBounce(vNode, hx, hy + 0.16, 0.84, myToken)
-        );
-      });
-      await Promise.all(returnJobs);
-      if (myToken !== animToken) return false;
-    } else if (opts.finishedToken) {
-      spawnBurst(endX, endY, 'home', pal.fill);
-    } else if (opts.landedSafe) {
-      spawnBurst(endX, endY, 'safe', '#F8DA16');
-    }
-
-    if (myToken === animToken) {
-      animating = false;
-    }
-    return myToken === animToken;
   };
 
   return {

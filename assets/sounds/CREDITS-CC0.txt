@@ -16,8 +16,7 @@ Pop sounds mapping (CC0 1.0 Public Domain):
 - chip-lay-1.mp3  <- pop1.ogg (Piece Step)
 
 BOING! mapping (CC0 1.0 Public Domain):
-- chips-collide.mp3 <- "slide whistle.wav" descending slice (0.90-1.62s) by jcookvoice (Freesound #586529, CC0 1.0)
-  https://freesound.org/people/jcookvoice/sounds/586529/
+- chips-collide.mp3 <- boing.ogg (Capture)
 
 Kenney Casino Audio / Music Jingles updated selections (CC0 1.0):
 - dice-shake-1.mp3 / dice-shake-2.mp3 <- retained existing dice shake clips

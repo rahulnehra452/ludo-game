@@ -28,10 +28,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220zl';
-import { createBoardRenderer } from './ui-board.js?v=20261220zl';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zl';
-import { createSoundEngine } from './sound.js?v=20261220zl';
+} from './ludo-engine.js?v=20261220zm';
+import { createBoardRenderer } from './ui-board.js?v=20261220zm';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zm';
+import { createSoundEngine } from './sound.js?v=20261220zm';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -1843,7 +1843,20 @@ async function applyGuestStateSync(incoming, historyCopy, syncedTurnEndsAt, isNe
       app.lastProcessedRollKey = rollKey;
     }
     if (!isInitialGuestSync && nextMove && nextMove.seq > prevMoveSeq && incoming.phase !== 'lobby') {
-      await animateCompletedMove(nextMove, ev);
+      let guardTimer = null;
+      try {
+        await Promise.race([
+          animateCompletedMove(nextMove, ev),
+          new Promise((resolve) => {
+            guardTimer = window.setTimeout(() => {
+              board.cancelAnimation();
+              resolve(false);
+            }, 6000);
+          }),
+        ]);
+      } finally {
+        if (guardTimer !== null) window.clearTimeout(guardTimer);
+      }
       if (ev && ev.type !== 'enter') {
         showEventCallout(ev);
       }
