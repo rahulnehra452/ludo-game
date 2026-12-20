@@ -28,10 +28,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220zh';
-import { createBoardRenderer } from './ui-board.js?v=20261220zh';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zh';
-import { createSoundEngine } from './sound.js?v=20261220zh';
+} from './ludo-engine.js?v=20261220zi';
+import { createBoardRenderer } from './ui-board.js?v=20261220zi';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zi';
+import { createSoundEngine } from './sound.js?v=20261220zi';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -1975,48 +1975,81 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
   if (!reduced) {
     const isTense = suspense === 'high' || suspense === 'clutch';
     const spinMs = quickFinish ? (isTense ? 460 : 320) : (isTense ? 900 : 820);
-    dom.dieFace.classList.add('is-cube-active');
-    dom.dieFace.innerHTML = renderDieCubeHtml();
-    const cube = dom.dieFace.querySelector?.('.die-cube');
-    if (cube?.style) {
-      const [baseX, baseY] = DIE_FACE_ANGLES[finalValue] || [0, 0];
-      const swapAxes = Math.random() < 0.5;
-      const turnsX = quickFinish ? 1 : (swapAxes ? 2 : 1);
-      const turnsY = quickFinish ? 1 : (swapAxes ? 1 : 2);
-      const dirX = Math.random() < 0.5 ? 1 : -1;
-      const dirY = Math.random() < 0.5 ? 1 : -1;
-      const endX = baseX + dirX * turnsX * 360;
-      const endY = baseY + dirY * turnsY * 360;
-      const midX = Math.round(endX * 0.68);
-      const midY = Math.round(endY * 0.64);
-      const startFrame = `translate3d(0, 0, 0) scale(0.96) rotateX(0deg) rotateY(0deg)`;
-      const midFrame = `translate3d(0, -7px, 0) scale(0.88) rotateX(${midX}deg) rotateY(${midY}deg)`;
-      const endFrame = `translate3d(0, 0, 0) scale(1) rotateX(${endX}deg) rotateY(${endY}deg)`;
-      if (typeof cube.animate === 'function') {
-        cube.style.transform = endFrame;
-        const anim = cube.animate(
+    const useSimpleMobileRoll = Boolean(
+      window.matchMedia &&
+      (window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(max-width: 639px)').matches)
+    );
+    if (useSimpleMobileRoll) {
+      // Single-layer GPU roll avoids preserve-3d z-order tearing in mobile WebViews/iframes.
+      const intervals = quickFinish
+        ? (isTense ? [75, 100, 125, 160] : [75, 105, 140])
+        : (isTense ? [62, 70, 80, 92, 108, 128, 152, 208] : [58, 66, 74, 86, 102, 120, 144, 170]);
+      if (typeof dom.dieFace.animate === 'function') {
+        dom.dieFace.animate(
           [
-            { transform: startFrame },
-            { transform: midFrame, offset: 0.55 },
-            { transform: endFrame },
+            { transform: 'translate3d(0,0,0) rotate(0deg) scale(0.94)' },
+            { transform: 'translate3d(0,-6px,0) rotate(18deg) scale(1.04)', offset: 0.25 },
+            { transform: 'translate3d(0,-2px,0) rotate(-14deg) scale(0.97)', offset: 0.52 },
+            { transform: 'translate3d(0,-5px,0) rotate(10deg) scale(1.02)', offset: 0.78 },
+            { transform: 'translate3d(0,0,0) rotate(0deg) scale(1)' },
           ],
-          {
-            duration: spinMs,
-            easing: 'cubic-bezier(0.18, 0.72, 0.28, 1)',
-            fill: 'forwards',
-          }
+          { duration: spinMs, easing: 'ease-out' }
         );
-        await Promise.race([
-          anim.finished.catch(() => {}),
-          new Promise((r) => window.setTimeout(r, spinMs + 60)),
-        ]);
-      } else {
-        cube.style.transition = `transform ${spinMs}ms cubic-bezier(0.18, 0.72, 0.28, 1)`;
-        cube.style.transform = endFrame;
-        await new Promise((r) => window.setTimeout(r, spinMs + 40));
+      }
+      let lastFace = 0;
+      for (const ms of intervals) {
+        if (token !== app.diceRollToken) return false;
+        let face = Math.floor(Math.random() * 6) + 1;
+        if (face === lastFace) face = (face % 6) + 1;
+        lastFace = face;
+        app.displayDice = face;
+        dom.dieFace.innerHTML = renderDieSvg(face);
+        await new Promise((r) => window.setTimeout(r, ms));
       }
     } else {
-      await new Promise((r) => window.setTimeout(r, 120));
+      dom.dieFace.classList.add('is-cube-active');
+      dom.dieFace.innerHTML = renderDieCubeHtml();
+      const cube = dom.dieFace.querySelector?.('.die-cube');
+      if (cube?.style) {
+        const [baseX, baseY] = DIE_FACE_ANGLES[finalValue] || [0, 0];
+        const swapAxes = Math.random() < 0.5;
+        const turnsX = quickFinish ? 1 : (swapAxes ? 2 : 1);
+        const turnsY = quickFinish ? 1 : (swapAxes ? 1 : 2);
+        const dirX = Math.random() < 0.5 ? 1 : -1;
+        const dirY = Math.random() < 0.5 ? 1 : -1;
+        const endX = baseX + dirX * turnsX * 360;
+        const endY = baseY + dirY * turnsY * 360;
+        const midX = Math.round(endX * 0.68);
+        const midY = Math.round(endY * 0.64);
+        const startFrame = `translate3d(0, 0, 0) scale(0.96) rotateX(0deg) rotateY(0deg)`;
+        const midFrame = `translate3d(0, -7px, 0) scale(0.88) rotateX(${midX}deg) rotateY(${midY}deg)`;
+        const endFrame = `translate3d(0, 0, 0) scale(1) rotateX(${endX}deg) rotateY(${endY}deg)`;
+        if (typeof cube.animate === 'function') {
+          cube.style.transform = endFrame;
+          const anim = cube.animate(
+            [
+              { transform: startFrame },
+              { transform: midFrame, offset: 0.55 },
+              { transform: endFrame },
+            ],
+            {
+              duration: spinMs,
+              easing: 'cubic-bezier(0.18, 0.72, 0.28, 1)',
+              fill: 'forwards',
+            }
+          );
+          await Promise.race([
+            anim.finished.catch(() => {}),
+            new Promise((r) => window.setTimeout(r, spinMs + 60)),
+          ]);
+        } else {
+          cube.style.transition = `transform ${spinMs}ms cubic-bezier(0.18, 0.72, 0.28, 1)`;
+          cube.style.transform = endFrame;
+          await new Promise((r) => window.setTimeout(r, spinMs + 40));
+        }
+      } else {
+        await new Promise((r) => window.setTimeout(r, 120));
+      }
     }
   }
 
