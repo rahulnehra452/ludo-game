@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <title>Ludo Pro for Free4Talk</title>
-    <link rel="icon" type="image/png" href="./icon.png?v=20261220zp" />
-    <link rel="stylesheet" href="./styles.css?v=20261220zp" />
+    <link rel="icon" type="image/png" href="./icon.png?v=20261220zs" />
+    <link rel="stylesheet" href="./styles.css?v=20261220zs" />
   </head>
   <body>
     <a class="skip-link" href="#board-heading">Skip to board</a>
@@ -123,7 +123,9 @@
           <section class="rail-card turn-card" id="turn-panel" hidden>
             <div class="turn-header">
               <span class="seat-emblem" id="turn-emblem" aria-hidden="true"></span>
+              <span class="turn-avatar-slot" id="turn-avatar" hidden></span>
               <h2 class="turn-player" id="turn-player">Red</h2>
+              <span class="turn-badge" id="turn-badge" hidden>Your turn</span>
               <div class="rush-clock" id="rush-clock" hidden>
                 <span class="rush-clock-label">Match</span>
                 <span class="rush-clock-val" id="rush-clock-val">05:00</span>
@@ -133,7 +135,7 @@
             <div class="dice-zone" id="dice-zone">
               <button type="button" class="roll-btn" id="btn-roll">
                 <span class="die-face" id="die-face" aria-hidden="true"></span>
-                <img class="roll-hand-cue" id="roll-hand-cue" src="./assets/tap-hand.png?v=20261220zp" alt="" aria-hidden="true" hidden />
+                <img class="roll-hand-cue" id="roll-hand-cue" src="./assets/tap-hand.png?v=20261220zs" alt="" aria-hidden="true" hidden />
                 <span class="roll-copy sr-only">
                   <span class="roll-primary" id="roll-primary">Roll</span>
                   <span class="roll-secondary" id="roll-secondary"></span>
@@ -178,6 +180,11 @@
                   </button>
                 </div>
                 <p class="panel-note" id="lobby-note" hidden></p>
+              </div>
+
+              <div class="setup-group" id="waiting-room-group" hidden>
+                <span class="setup-group-label">Tap to seat</span>
+                <div class="waiting-room-list" id="waiting-room-list" role="group" aria-label="Unseated players in the room"></div>
               </div>
 
               <div class="setup-group" id="player-count-group" hidden>
@@ -242,8 +249,14 @@
               <p class="form-error" id="lobby-error" role="alert" hidden></p>
 
               <div class="lobby-footer">
+                <button type="button" class="primary-btn start-cta-btn" id="btn-join-match" hidden>
+                  Join match
+                </button>
                 <button type="button" class="primary-btn start-cta-btn" id="btn-start">
                   Start match
+                </button>
+                <button type="button" class="secondary-btn lobby-bot-btn" id="btn-quick-bot" hidden>
+                  Play with bot
                 </button>
               </div>
             </div>
@@ -508,6 +521,6 @@
 
     <div class="sr-only" id="live-announcer" aria-live="polite" aria-atomic="true"></div>
 
-    <script type="module" src="./js/app.js?v=20261220zp"></script>
+    <script type="module" src="./js/app.js?v=20261220zs"></script>
   </body>
 </html>

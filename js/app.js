@@ -28,10 +28,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220zp';
-import { createBoardRenderer } from './ui-board.js?v=20261220zp';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zp';
-import { createSoundEngine } from './sound.js?v=20261220zp';
+} from './ludo-engine.js?v=20261220zs';
+import { createBoardRenderer } from './ui-board.js?v=20261220zs';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zs';
+import { createSoundEngine } from './sound.js?v=20261220zs';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -183,7 +183,9 @@ const dom = {
   btnOpenF4t: document.getElementById('btn-open-f4t'),
   turnPanel: document.getElementById('turn-panel'),
   turnEmblem: document.getElementById('turn-emblem'),
+  turnAvatar: document.getElementById('turn-avatar'),
   turnPlayer: document.getElementById('turn-player'),
+  turnBadge: document.getElementById('turn-badge'),
   rushClock: document.getElementById('rush-clock'),
   rushClockVal: document.getElementById('rush-clock-val'),
   diceZone: document.getElementById('dice-zone'),
@@ -201,6 +203,8 @@ const dom = {
   lobbyPanel: document.getElementById('lobby-panel'),
   btnSeatRoom: document.getElementById('btn-seat-room'),
   lobbyNote: document.getElementById('lobby-note'),
+  waitingRoomGroup: document.getElementById('waiting-room-group'),
+  waitingRoomList: document.getElementById('waiting-room-list'),
   playerCountGroup: document.getElementById('player-count-group'),
   playerCountRow: document.getElementById('player-count-row'),
   formatPresetRow: document.getElementById('format-preset-row'),
@@ -217,7 +221,9 @@ const dom = {
   optEnableBots: document.getElementById('opt-enable-bots'),
   optTurnTimer: document.getElementById('opt-turn-timer'),
   lobbyError: document.getElementById('lobby-error'),
+  btnJoinMatch: document.getElementById('btn-join-match'),
   btnStart: document.getElementById('btn-start'),
+  btnQuickBot: document.getElementById('btn-quick-bot'),
   playersPanel: document.getElementById('players-panel'),
   playerList: document.getElementById('player-list'),
   roomRosterCount: document.getElementById('room-roster-count'),
@@ -946,19 +952,20 @@ function getProfileElement(type, id, styleKey) {
         ? '#F4F7FB'
         : '#16202E';
   const isVictory = styleKey === 'victory';
-  const avatarPx = isVictory ? '80px' : '28px';
+  const isWaiting = styleKey === 'waiting';
+  const avatarPx = isVictory ? '80px' : isWaiting ? '24px' : '28px';
   const node =
     type === 'avatar'
       ? bridge.createClientIframe('avatar', id, { width: avatarPx, height: avatarPx })
       : bridge.createClientIframe('name', id, {
-          fontSize: isTurn ? '18px' : isCorner ? '12px' : '13px',
+          fontSize: isTurn ? '18px' : isCorner || isWaiting ? '12px' : '13px',
           fontWeight: isTurn || isCorner ? '700' : '600',
           color,
-          lineHeight: isTurn ? '24px' : isCorner ? '16px' : '20px',
+          lineHeight: isTurn ? '24px' : isCorner || isWaiting ? '16px' : '20px',
           whiteSpace: 'nowrap',
           overflow: 'hidden',
           textOverflow: 'ellipsis',
-          maxWidth: isTurn ? '190px' : isCorner ? '96px' : '140px',
+          maxWidth: isTurn ? '190px' : isCorner ? '96px' : isWaiting ? '110px' : '140px',
         });
   iframeCache.set(cacheKey, node);
   return node;
@@ -1628,6 +1635,13 @@ function handleOwnerMessage(from, msg) {
     return;
   }
 
+  if (msg.type === 'TAKE_OVER_BOT' && app.state.phase === 'playing') {
+    const color = msg.color;
+    if (!COLORS.includes(color)) return;
+    takeOverBotSeat(color, from);
+    return;
+  }
+
   if (msg.type === 'HAND_TO_BOT' && app.state.phase === 'playing' && isBotsEnabled()) {
     const color = msg.color;
     if (!COLORS.includes(color)) return;
@@ -1989,83 +2003,51 @@ async function runDiceTumble(finalValue, outcomeType = 'rolled', quickFinish = f
 
   if (!reduced) {
     const isTense = suspense === 'high' || suspense === 'clutch';
-    const spinMs = quickFinish ? (isTense ? 460 : 320) : (isTense ? 900 : 820);
-    const useSimpleMobileRoll = Boolean(
-      window.matchMedia &&
-      (window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(max-width: 639px)').matches)
-    );
-    if (useSimpleMobileRoll) {
-      // Single-layer GPU roll avoids preserve-3d z-order tearing in mobile WebViews/iframes.
-      const mobileDur = quickFinish ? (isTense ? 340 : 250) : (isTense ? 700 : 630);
-      const intervals = quickFinish
-        ? (isTense ? [52, 72, 96, 120] : [55, 80, 115])
-        : (isTense ? [42, 48, 58, 70, 86, 104, 128, 164] : [38, 44, 52, 64, 78, 96, 118, 140]);
-      if (typeof dom.dieFace.animate === 'function') {
-        dom.dieFace.animate(
+    const spinMs = quickFinish ? (isTense ? 420 : 320) : (isTense ? 820 : 720);
+    dom.dieFace.classList.add('is-cube-active');
+    dom.dieFace.innerHTML = renderDieCubeHtml();
+    const cube = dom.dieFace.querySelector?.('.die-cube');
+    if (cube?.style) {
+      const [baseX, baseY] = DIE_FACE_ANGLES[finalValue] || [0, 0];
+      const swapAxes = Math.random() < 0.5;
+      const turnsX = quickFinish ? 1 : (swapAxes ? 2 : 1);
+      const turnsY = quickFinish ? 1 : (swapAxes ? 1 : 2);
+      const dirX = Math.random() < 0.5 ? 1 : -1;
+      const dirY = Math.random() < 0.5 ? 1 : -1;
+      const endX = baseX + dirX * turnsX * 360;
+      const endY = baseY + dirY * turnsY * 360;
+      const midX = Math.round(endX * 0.68);
+      const midY = Math.round(endY * 0.64);
+      const measuredSize = Number(dom.dieFace.offsetWidth) || Number(dom.dieFace.getBoundingClientRect?.().width) || 74;
+      const half = Math.round(measuredSize / 2);
+      const startFrame = `translate3d(0, 0, -${half}px) scale(0.96) rotateX(0deg) rotateY(0deg)`;
+      const midFrame = `translate3d(0, -6px, -${half}px) scale(0.86) rotateX(${midX}deg) rotateY(${midY}deg)`;
+      const endFrame = `translate3d(0, 0, -${half}px) scale(1) rotateX(${endX}deg) rotateY(${endY}deg)`;
+      if (typeof cube.animate === 'function') {
+        cube.style.transform = endFrame;
+        const anim = cube.animate(
           [
-            { transform: 'translate3d(0,-5px,0) rotate(-14deg) scale(0.92)' },
-            { transform: 'translate3d(0,-8px,0) rotate(16deg) scale(1.04)', offset: 0.2 },
-            { transform: 'translate3d(0,-2px,0) rotate(-13deg) scale(0.97)', offset: 0.48 },
-            { transform: 'translate3d(0,-5px,0) rotate(9deg) scale(1.02)', offset: 0.76 },
-            { transform: 'translate3d(0,0,0) rotate(0deg) scale(1)' },
+            { transform: startFrame },
+            { transform: midFrame, offset: 0.55 },
+            { transform: endFrame },
           ],
-          { duration: mobileDur, easing: 'cubic-bezier(0.2, 0.75, 0.35, 1)' }
+          {
+            duration: spinMs,
+            easing: 'cubic-bezier(0.18, 0.72, 0.28, 1)',
+            fill: 'forwards',
+          }
         );
-      }
-      let lastFace = 0;
-      for (const ms of intervals) {
-        if (token !== app.diceRollToken) return false;
-        let face = Math.floor(Math.random() * 6) + 1;
-        if (face === lastFace) face = (face % 6) + 1;
-        lastFace = face;
-        app.displayDice = face;
-        dom.dieFace.innerHTML = renderDieSvg(face);
-        await new Promise((r) => window.setTimeout(r, ms));
+        await Promise.race([
+          anim.finished.catch(() => {}),
+          new Promise((r) => window.setTimeout(r, spinMs + 60)),
+        ]);
+      } else {
+        cube.style.transition = `transform ${spinMs}ms cubic-bezier(0.18, 0.72, 0.28, 1)`;
+        cube.style.transform = endFrame;
+        await new Promise((r) => window.setTimeout(r, spinMs + 40));
       }
     } else {
-      dom.dieFace.classList.add('is-cube-active');
-      dom.dieFace.innerHTML = renderDieCubeHtml();
-      const cube = dom.dieFace.querySelector?.('.die-cube');
-      if (cube?.style) {
-        const [baseX, baseY] = DIE_FACE_ANGLES[finalValue] || [0, 0];
-        const swapAxes = Math.random() < 0.5;
-        const turnsX = quickFinish ? 1 : (swapAxes ? 2 : 1);
-        const turnsY = quickFinish ? 1 : (swapAxes ? 1 : 2);
-        const dirX = Math.random() < 0.5 ? 1 : -1;
-        const dirY = Math.random() < 0.5 ? 1 : -1;
-        const endX = baseX + dirX * turnsX * 360;
-        const endY = baseY + dirY * turnsY * 360;
-        const midX = Math.round(endX * 0.68);
-        const midY = Math.round(endY * 0.64);
-        const startFrame = `translate3d(0, 0, 0) scale(0.96) rotateX(0deg) rotateY(0deg)`;
-        const midFrame = `translate3d(0, -7px, 0) scale(0.88) rotateX(${midX}deg) rotateY(${midY}deg)`;
-        const endFrame = `translate3d(0, 0, 0) scale(1) rotateX(${endX}deg) rotateY(${endY}deg)`;
-        if (typeof cube.animate === 'function') {
-          cube.style.transform = endFrame;
-          const anim = cube.animate(
-            [
-              { transform: startFrame },
-              { transform: midFrame, offset: 0.55 },
-              { transform: endFrame },
-            ],
-            {
-              duration: spinMs,
-              easing: 'cubic-bezier(0.18, 0.72, 0.28, 1)',
-              fill: 'forwards',
-            }
-          );
-          await Promise.race([
-            anim.finished.catch(() => {}),
-            new Promise((r) => window.setTimeout(r, spinMs + 60)),
-          ]);
-        } else {
-          cube.style.transition = `transform ${spinMs}ms cubic-bezier(0.18, 0.72, 0.28, 1)`;
-          cube.style.transform = endFrame;
-          await new Promise((r) => window.setTimeout(r, spinMs + 40));
-        }
-      } else {
-        await new Promise((r) => window.setTimeout(r, 120));
-      }
+      await new Promise((r) => window.setTimeout(r, 120));
     }
   }
 
@@ -2451,6 +2433,35 @@ function getUnseatedParticipants() {
   return app.participants.filter((p) => p && typeof p.id === 'string' && !seated.has(p.id));
 }
 
+function seatParticipant(pid) {
+  if (!isAuthority() || app.mode !== 'f4t' || app.state.phase !== 'lobby') return false;
+  if (!pid || typeof pid !== 'string') return false;
+  const alreadySeated = COLORS.some(
+    (c) => app.state.seats[c].type === 'human' && app.state.seats[c].ownerId === pid
+  );
+  if (alreadySeated) return false;
+  const preferredOrder = ['ruby', 'saffron', 'emerald', 'sapphire'];
+  const openColor =
+    preferredOrder.find((c) => app.state.seats[c].type === 'empty') ||
+    (app.autoDefaultBotColor && app.state.seats[app.autoDefaultBotColor]?.type === 'bot' ? app.autoDefaultBotColor : null);
+  if (!openColor) return false;
+  if (app.autoDefaultBotColor === openColor) {
+    app.autoDefaultBotColor = null;
+  }
+  const seat = app.state.seats[openColor];
+  seat.type = 'human';
+  seat.ownerId = pid;
+  seat.ready = false;
+  seat.replacedOwnerId = null;
+  app.declinedAutoSeatIds.delete(pid);
+  clearDefaultBotIfMultiPlayer();
+  showLobbyError('');
+  app.state.seq += 1;
+  broadcastState();
+  renderAll();
+  return true;
+}
+
 function seatWaitingParticipants() {
   if (!isAuthority() || app.mode !== 'f4t' || app.state.phase !== 'lobby') return;
   app.declinedAutoSeatIds.clear();
@@ -2499,6 +2510,45 @@ function renderLobbyPanel() {
     dom.btnSeatRoom.hidden = !showSeatBtn;
     if (showSeatBtn) {
       dom.btnSeatRoom.textContent = waitingGuests.length === 1 ? 'Give seat' : `Give seats (${waitingGuests.length})`;
+    }
+  }
+
+  if (dom.waitingRoomGroup && dom.waitingRoomList) {
+    const showWaiting = isHost && waitingGuests.length > 0;
+    dom.waitingRoomGroup.hidden = !showWaiting;
+    if (showWaiting) {
+      const waitKey = `${app.theme}:${hasOpenCorner || (app.autoDefaultBotColor && app.state.seats[app.autoDefaultBotColor]?.type === 'bot') ? 1 : 0}:${waitingGuests.map((p) => p.id).join(',')}`;
+      if (dom.waitingRoomList.dataset?.identity !== waitKey) {
+        dom.waitingRoomList.innerHTML = '';
+        dom.waitingRoomList.dataset.identity = waitKey;
+        const canSeatAny = hasOpenCorner || Boolean(app.autoDefaultBotColor && app.state.seats[app.autoDefaultBotColor]?.type === 'bot');
+        for (const p of waitingGuests) {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'waiting-guest-chip';
+          chip.disabled = !canSeatAny;
+          chip.setAttribute('aria-label', canSeatAny ? 'Seat this player in the next open corner' : 'No empty seat left');
+          const av = document.createElement('span');
+          av.className = 'waiting-guest-avatar';
+          av.appendChild(getProfileElement('avatar', p.id, 'waiting'));
+          const nm = document.createElement('span');
+          nm.className = 'waiting-guest-name';
+          nm.appendChild(getProfileElement('name', p.id, 'waiting'));
+          const add = document.createElement('span');
+          add.className = 'waiting-guest-add';
+          add.textContent = canSeatAny ? '+ Seat' : 'Full';
+          chip.appendChild(av);
+          chip.appendChild(nm);
+          chip.appendChild(add);
+          chip.addEventListener('click', () => {
+            seatParticipant(p.id);
+          });
+          dom.waitingRoomList.appendChild(chip);
+        }
+      }
+    } else if (dom.waitingRoomList.dataset?.identity) {
+      dom.waitingRoomList.innerHTML = '';
+      dom.waitingRoomList.dataset.identity = '';
     }
   }
 
@@ -2708,8 +2758,16 @@ function renderLobbyPanel() {
   const activeCount = activeSeatColors(app.state).length;
   const botCount = COLORS.filter((c) => app.state.seats[c].type === 'bot').length;
   const minNeeded = app.state.rules?.teamMode ? 4 : 2;
+  if (dom.btnJoinMatch) {
+    const showJoin = !isHost && app.mode === 'f4t' && !mySeatColor && !seatsLocked && hasOpenCorner;
+    dom.btnJoinMatch.hidden = !showJoin;
+  }
   dom.btnStart.hidden = !isHost;
   dom.btnStart.disabled = !botsOn && activeCount < minNeeded;
+  if (dom.btnQuickBot) {
+    const showQuickBot = isHost && !botsOn && activeCount < minNeeded && !app.state.rules?.teamMode;
+    dom.btnQuickBot.hidden = !showQuickBot;
+  }
   if (isHost) {
     if (!botsOn) {
       if (activeCount < minNeeded) {
@@ -2757,6 +2815,34 @@ function renderTurnCard() {
   const seatLabel = sanitizeSeatLabel(seat?.label);
   const useTurnProfile =
     !isFinished && app.mode === 'f4t' && seat?.type === 'human' && seat.ownerId && !seatLabel;
+  if (dom.turnAvatar) {
+    const showAvatar = !isFinished && app.mode === 'f4t' && seat?.type === 'human' && seat.ownerId;
+    dom.turnAvatar.hidden = !showAvatar;
+    if (showAvatar) {
+      const avKey = `av:${seat.ownerId}:${app.theme}`;
+      if (dom.turnAvatar.dataset?.key !== avKey) {
+        if (dom.turnAvatar.dataset) dom.turnAvatar.dataset.key = avKey;
+        dom.turnAvatar.textContent = '';
+        dom.turnAvatar.appendChild(getProfileElement('avatar', seat.ownerId, 'turn'));
+      }
+    } else if (dom.turnAvatar.dataset?.key) {
+      dom.turnAvatar.dataset.key = '';
+      dom.turnAvatar.textContent = '';
+    }
+  }
+  if (dom.turnBadge) {
+    dom.turnBadge.hidden = isFinished;
+    if (!isFinished) {
+      dom.turnBadge.textContent = myTurn
+        ? 'Your turn'
+        : seat?.away
+          ? 'Away'
+          : seat?.type === 'bot'
+            ? 'Bot turn'
+            : 'Their turn';
+      dom.turnBadge.className = `turn-badge${myTurn ? ' is-mine' : ''}`;
+    }
+  }
   const turnKey = isFinished
     ? `fin:${app.state.seq}:${formatWinnerHeading(app.state)}`
     : useTurnProfile
@@ -2821,6 +2907,35 @@ function renderTurnCard() {
   dom.rollSecondary.textContent = secondary;
   dom.rollSecondary.hidden = !secondary;
 
+}
+
+function takeOverBotSeat(color, ownerId) {
+  if (!isAuthority() || app.state.phase !== 'playing') return false;
+  if (!ownerId || typeof ownerId !== 'string') return false;
+  const seat = app.state.seats[color];
+  if (!seat || seat.type !== 'bot') return false;
+  const alreadySeated = COLORS.some(
+    (c) => app.state.seats[c].type === 'human' && app.state.seats[c].ownerId === ownerId
+  );
+  if (alreadySeated) return false;
+  const presentIds = getPresentParticipantIds();
+  if (seat.replacedOwnerId && seat.replacedOwnerId !== ownerId && presentIds.has(seat.replacedOwnerId)) {
+    return false;
+  }
+  seat.type = 'human';
+  seat.ownerId = ownerId;
+  seat.replacedOwnerId = null;
+  seat.away = false;
+  app.consecutiveTimeouts[color] = 0;
+  app.state.seq += 1;
+  pushLog(`A player took over the ${COLOR_META[color].name} seat.`);
+  announce(`A player took over the ${COLOR_META[color].name} seat.`);
+  renderAll();
+  if (app.state.currentColor === color && !app.rollingAnim && !board.isAnimating()) {
+    scheduleAutomation();
+  }
+  broadcastState();
+  return true;
 }
 
 function reclaimSeatFromBot(color, ownerId) {
@@ -2916,10 +3031,20 @@ function renderPlayersList() {
       app.state.phase === 'playing' &&
       seat.type === 'bot' &&
       seat.replacedOwnerId === app.me.id;
+    const isViewerSeated =
+      app.mode === 'f4t' &&
+      COLORS.some((c) => app.state.seats[c].type === 'human' && app.state.seats[c].ownerId === app.me.id);
+    const canTakeOver =
+      app.mode === 'f4t' &&
+      app.state.phase === 'playing' &&
+      seat.type === 'bot' &&
+      !canReclaim &&
+      !isViewerSeated &&
+      (!seat.replacedOwnerId || !presentIds.has(seat.replacedOwnerId));
     const isChamp = isSeatChampion(color);
     const champStreak = isChamp ? app.champion.streak || 1 : 0;
     const seatLabel = sanitizeSeatLabel(seat.label);
-    const identityKey = `${seat.type}:${seat.ownerId || ''}:${seat.replacedOwnerId || ''}:${seat.botStyle || ''}:${seatLabel}:${app.mode}:${app.theme}:${isOffline ? 1 : 0}:${showBotBtn ? 1 : 0}:${showHandToBot ? 1 : 0}:${canReclaim ? 1 : 0}:${showRemoveBtn ? 1 : 0}:${showLeaveBtn ? 1 : 0}:${isChamp ? champStreak : 0}`;
+    const identityKey = `${seat.type}:${seat.ownerId || ''}:${seat.replacedOwnerId || ''}:${seat.botStyle || ''}:${seatLabel}:${app.mode}:${app.theme}:${isOffline ? 1 : 0}:${showBotBtn ? 1 : 0}:${showHandToBot ? 1 : 0}:${canReclaim ? 1 : 0}:${canTakeOver ? 1 : 0}:${showRemoveBtn ? 1 : 0}:${showLeaveBtn ? 1 : 0}:${isChamp ? champStreak : 0}`;
 
     let li = existing.get(color);
     if (!li || li.dataset.identity !== identityKey) {
@@ -3056,6 +3181,21 @@ function renderPlayersList() {
           }
         });
         actionButtons.push(reclaimBtn);
+      } else if (canTakeOver) {
+        const takeBtn = document.createElement('button');
+        takeBtn.type = 'button';
+        takeBtn.className = 'seat-action-btn player-replace-btn seat-action-btn--sit';
+        takeBtn.textContent = 'Take over';
+        takeBtn.setAttribute('aria-label', `Take over ${getSeatName(color)} bot seat`);
+        takeBtn.addEventListener('click', () => {
+          if (app.mode === 'f4t' && !isAuthority()) {
+            const ownerId = findOwnerId();
+            if (ownerId) bridge.sendTcp(ownerId, { type: 'TAKE_OVER_BOT', color });
+          } else {
+            takeOverBotSeat(color, app.me.id);
+          }
+        });
+        actionButtons.push(takeBtn);
       }
       if (showLeaveBtn) {
         const leaveBtn = document.createElement('button');
@@ -3653,7 +3793,25 @@ dom.btnSeatRoom?.addEventListener('click', () => {
   seatWaitingParticipants();
 });
 
-dom.btnStart.addEventListener('click', () => {
+dom.btnJoinMatch?.addEventListener('click', () => {
+  if (app.mode !== 'f4t' || isAuthority() || app.state.phase !== 'lobby') return;
+  if (app.state.rules?.seatsLocked) return;
+  const preferredOrder = ['ruby', 'saffron', 'emerald', 'sapphire'];
+  const openColor = preferredOrder.find((c) => app.state.seats[c].type === 'empty');
+  const ownerId = findOwnerId();
+  if (openColor && ownerId) {
+    bridge.sendTcp(ownerId, { type: 'JOIN_SEAT', color: openColor });
+  }
+});
+
+dom.btnQuickBot?.addEventListener('click', () => {
+  if (!isAuthority() || app.state.phase !== 'lobby' || app.state.rules?.teamMode) return;
+  app.botsEnabled = true;
+  app.state.rules.allowBots = true;
+  startMatchFromLobby();
+});
+
+function startMatchFromLobby() {
   if (!isAuthority()) return;
   cancelAnimations();
   app.autoDefaultBotColor = null;
@@ -3706,7 +3864,9 @@ dom.btnStart.addEventListener('click', () => {
   window.scrollTo({ top: 0, behavior: 'smooth' });
   scheduleAutomation();
   broadcastTurnTimer();
-});
+}
+
+dom.btnStart.addEventListener('click', startMatchFromLobby);
 
 dom.optCaptureToHome.addEventListener('change', () => {
   if (!isAuthority() || app.state.phase !== 'lobby') return;

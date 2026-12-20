@@ -144,3 +144,53 @@ test('A capture plays through and the capturing player rolls again', async () =>
   assert.ok(await until(() => !app.el('btn-roll').disabled), 'the match stopped after the capture');
   app.stop();
 });
+
+test('An unseated late joiner can take over a bot seat, but cannot steal an active player seat', async () => {
+  const app = await loadHost(match({ rules: { allowBots: true } }));
+  try {
+    // 'guest' voluntarily hands their seat to a bot while still in the room.
+    app.participants('host', 'guest', 'latecomer');
+    app.message('guest', { type: 'HAND_TO_BOT', color: 'saffron' });
+    assert.ok(await until(() => app.lastState()?.seats.saffron.type === 'bot'));
+
+    // While 'guest' is still present, 'latecomer' cannot steal their bot-covered seat.
+    app.message('latecomer', { type: 'TAKE_OVER_BOT', color: 'saffron' });
+    assert.equal(app.lastState().seats.saffron.type, 'bot');
+
+    // Once 'guest' leaves the room, 'latecomer' can drop in and take over the bot.
+    app.participants('host', 'latecomer');
+    app.message('latecomer', { type: 'TAKE_OVER_BOT', color: 'saffron' });
+    assert.ok(await until(() => app.lastState()?.seats.saffron.ownerId === 'latecomer'), 'latecomer did not take over saffron');
+    assert.equal(app.lastState().seats.saffron.type, 'human');
+
+    // An already-seated player cannot take over a second seat.
+    app.message('host', { type: 'TAKE_OVER_BOT', color: 'emerald' });
+    assert.equal(app.lastState().seats.ruby.ownerId, 'host');
+    assert.equal(app.lastState().seats.emerald.type, 'empty');
+  } finally {
+    app.stop();
+  }
+});
+
+test('Solo host can tap Play with bot to start a match immediately', async () => {
+  const lobby = createLobbyState('host');
+  lobby.seats.saffron.type = 'empty';
+  lobby.seats.saffron.ownerId = null;
+  const app = await loadHost(lobby);
+  try {
+    app.participants('host');
+    assert.equal(app.el('btn-quick-bot').hidden, false);
+    assert.equal(app.el('btn-start').disabled, true);
+    app.el('btn-quick-bot').click();
+    assert.equal(app.el('lobby-panel').hidden, true);
+    assert.equal(app.el('players-panel').hidden, false);
+    assert.equal(app.el('turn-panel').hidden, false);
+    // Add a watcher so broadcastState emits a STATE_SYNC we can inspect.
+    app.participants('host', 'watcher');
+    assert.ok(await until(() => app.lastState()?.phase === 'playing'));
+    assert.equal(app.lastState().seats.ruby.ownerId, 'host');
+    assert.equal(app.lastState().seats.saffron.type, 'bot');
+  } finally {
+    app.stop();
+  }
+});

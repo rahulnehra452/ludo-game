@@ -10,7 +10,7 @@ const CLIP_FILES = {
   diceShake2: './assets/sounds/dice-shake-2.mp3',
   diceThrow1: './assets/sounds/dice-throw-1.mp3',
   chipLay1: './assets/sounds/chip-lay-1.mp3',
-  chipsCollide: './assets/sounds/chips-collide.mp3?v=20261220zp',
+  chipsCollide: './assets/sounds/chips-collide.mp3?v=20261220zs',
   sixChime: './assets/sounds/six-chime.mp3',
   safeChime: './assets/sounds/safe-chime.mp3',
   homeChime: './assets/sounds/home-chime.mp3',
