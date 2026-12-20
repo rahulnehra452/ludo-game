@@ -31,6 +31,10 @@ Uses `createMockNode` (`L9-73`) and `installDomGlobals` (`L75-109`). Tests that 
 
 One test per fixed bug. `app-regressions` boots the real `js/app.js` through `tests/helpers/app-harness.mjs`: a host tab that stops drawing frames, refocus and seat changes during a roll, the guest countdown, the online-only screens, a room that answers late, and Play Again. `engine-regressions` covers Rush and 2v2 ranking, Mystery effects, move legs, captures, lead changes and the lively dice (equal shares, trapped players, catching the leader).
 
+### `tests/match-director.test.mjs` and `tests/tools/balance-sim.mjs`
+
+`match-director` has one trigger and one non-trigger position for each of the 54 situations, plus the limits on the adaptive dice and messages. `balance-sim` is run by hand (not by `npm test`) after any change to `LIVELY`: `node tests/tools/balance-sim.mjs classic 4 1500 1 [--skill] [--teams] [--situations]`. Set `LUDO_ENGINE=/path/to/other/ludo-engine.js` to compare versions, and use several seeds.
+
 ### `tests/ludo-engine.test.mjs` (`1043` lines, runs on import)
 
 | Function | Line | Coverage |

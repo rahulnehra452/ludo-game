@@ -293,12 +293,32 @@ function createFreshDiceBags(rng = null) {
   return bags;
 }
 
+/** Memory for rise-and-fall moments. Lives in `director`, so guests never receive it. */
+function createFreshStory() {
+  return {
+    peakLead: createEmptyZeroMap(), // Biggest lead each player has held, in steps
+    maxGap: createEmptyZeroMap(), // Furthest each player has been behind
+    gapSinceLead: createEmptyZeroMap(), // The same, counted again each time they take the lead
+    wasLast: {}, // Last place since they last led
+    lostLead: {},
+    lastHitAt: {}, // Roll count when each player was last captured
+    dryTurns: createEmptyZeroMap(), // Turns in a row without a move
+    leadChangesAt: [],
+    turn: { color: null, rolls: 0 },
+    lastMomentAt: -99,
+    momentAt: {},
+  };
+}
+
 function createFreshDirector() {
   return {
     mode: 'build', // 'build' | 'peak' | 'cooldown'
     cooldownTurns: 0,
     turnsSinceEvent: 0,
     tension: 0,
+    heat: 0, // Recent drama: rises with captures, homes and lead changes, fades every roll
+    situations: [], // What the last event brought about
+    story: createFreshStory(),
     sparksUsed: createEmptyZeroMap(),
     lastArc: null,
     openingProfile: null, // 'fast_break' | 'wild_clash' | 'sleeper'
@@ -351,6 +371,8 @@ function ensureExtendedState(state) {
   if (!state.charge) state.charge = createEmptyZeroMap();
   if (!state.director) state.director = createFreshDirector();
   if (typeof state.director.tension !== 'number') state.director.tension = 0;
+  if (typeof state.director.heat !== 'number') state.director.heat = 0;
+  if (!state.director.story) state.director.story = createFreshStory();
   if (!state.director.sparksUsed) state.director.sparksUsed = createEmptyZeroMap();
   if (state.director.lastArc === undefined) state.director.lastArc = null;
   if (state.director.openingProfile === undefined) state.director.openingProfile = null;
@@ -1079,18 +1101,35 @@ function drawFromSmoothBag(next, color, rand) {
 
 /**
  * How strongly lively dice lean toward each kind of roll (1 = plain chance).
- * Tuned by simulation: raising catchLeader or rewarding every capture makes matches much longer.
+ * Tuned with tests/tools/balance-sim.mjs. Stronger capture weights make matches much longer.
  */
 const LIVELY = {
   wasted: 0.4,
-  catchLeader: 0.6,
-  reachHome: 1,
+  // Thrill: scaled by how much excitement the match needs right now
+  catchLeader: 0.9,
+  revenge: 0.5,
+  stalkLeader: 0.4,
+  escape: 0.4,
+  doubleSix: 2.2,
+  // Progress
   leaveYard: 0.5,
-  doubleSix: 2.5,
+  reachHome: 1,
   safeJump: 0.65,
   homeEntry: 0.8,
   bigJump: 0.55,
+  // Rescue and mercy, only while a rival is close to winning
+  rescueSix: 5,
+  firstHome: 3,
+  spareBehind: 0.25,
+  min: 0.2,
+  max: 6,
 };
+
+/** Share of the race the closest player still needs when the match counts as late. */
+const LATE_SHARE = 0.35;
+/** The same, for when the dice start helping players who are being left behind. */
+const RESCUE_SHARE = 0.5;
+const HEAT_FADE = 0.85;
 
 function getLeaderColor(state) {
   const ranked = getRankOrderByProgress(state).filter((e) => e.rankIdx === -1);
@@ -1100,41 +1139,83 @@ function getLeaderColor(state) {
 }
 
 /**
+ * Reads the match for the player about to roll: only public facts plus how eventful the
+ * last few rolls were. It works the same way for every seat, bots included.
+ */
+function readMatch(state, color) {
+  const limit = getFormatTokenCount(state);
+  const full = limit * (FINISH_POS + 1);
+  const left = (c) => full - getPlayerProgress(state, c);
+  const running = state.turnOrder.filter((c) => !state.rankings.includes(c));
+  const rivals = state.turnOrder.filter((c) => c !== color && !areTeammates(state, color, c));
+  const leader = getLeaderColor(state);
+  const closestRival = Math.min(...rivals.map(left));
+  const stage = 1 - Math.min(...running.map(left)) / full;
+  const target = 0.6 + 1.3 * (state.rushDoublePoints ? 1 : stage);
+  return {
+    leader,
+    leading: color === leader,
+    gap: leader ? Math.max(0, left(color) - left(leader)) : 0,
+    late: closestRival <= full * RESCUE_SHARE,
+    // Above 1 when play is quieter than this stage deserves, 0 (plain dice) after several shocks.
+    push: Math.max(0, Math.min(1.8, target - (state.director.heat || 0))),
+    isFarBehind: (c) => getFinishedTokenCount(state, c) === 0 && left(c) - Math.min(...running.map(left)) >= full * 0.15,
+  };
+}
+
+/**
  * Draws from the player's own set, so everyone still gets the same share of each number.
- * Only the order leans toward rolls that do something. The same weights apply to every player.
+ * Only the order leans, and it adapts to the match. No number is ever forced or ruled out.
  */
 function drawLively(next, color, rand) {
   const bag = refillBag(next, color, rand);
+  const match = readMatch(next, color);
+  const { leader, leading } = match;
+  const limit = getFormatTokenCount(next);
   const inYard = allActiveTokensInYard(next, color);
-  const leader = getLeaderColor(next);
-  const trailingGap = leader ? Math.max(0, getPlayerProgress(next, leader) - getPlayerProgress(next, color)) : 0;
-  // Independent per-roll gates keep excitement moments unpredictable and never guessable.
+  const needsRescue = match.late && !leading;
+  const noneHome = getFinishedTokenCount(next, color) === 0;
+  const lastCapturer = next.telemetry.lastCapturer[color];
+  const isChasing = !leading && leader && !areTeammates(next, color, leader);
+  const inDanger = new Set(leading ? [] : getRollStakes(next, color).preyTokens.map((t) => t.tokenIndex));
+  const leaderSquares = !isChasing ? [] : next.tokens[leader].slice(0, limit)
+    .map((pos) => getGlobalTrackIndex(leader, pos))
+    .filter((g) => g !== null && !SAFE_TRACK_INDICES.has(g));
+  // Independent per-roll gates keep exciting moments unpredictable.
   const doubleSixSpark = next.consecutiveSixes === 1 && rand() < 0.65;
-  const jumpSpark = color !== leader && rand() < 0.5;
+  const jumpSpark = !leading && rand() < 0.5;
+
   const weights = [1, 2, 3, 4, 5, 6].map((face) => {
     if (face === 6 && next.consecutiveSixes >= 2) return next.rules?.tripleSixForfeit ? LIVELY.wasted : 1;
     const moves = getLegalMoves(next, color, face);
     if (moves.length === 0) return LIVELY.wasted;
-    let weight = 1;
+    const victims = moves.flatMap((m) => m.captures.map((hit) => hit.color));
+    const squares = moves.map((m) => getGlobalTrackIndex(color, m.toPos));
+
+    let thrill = 0;
+    if (isChasing && victims.includes(leader)) thrill += LIVELY.catchLeader;
+    if (isChasing && squares.some((g) => g !== null && leaderSquares.some((sq) => (sq - g + 51) % 52 < 6))) {
+      thrill += LIVELY.stalkLeader;
+    }
+    if (!leading && victims.includes(lastCapturer)) thrill += LIVELY.revenge;
+    if (moves.some((m) => inDanger.has(m.tokenIndex) && isSafePos(color, m.toPos))) thrill += LIVELY.escape;
+    if (face === 6 && doubleSixSpark) thrill += LIVELY.doubleSix;
+
+    let weight = 1 + thrill * match.push;
     if (inYard) weight += LIVELY.leaveYard;
     if (moves.some((m) => m.finishes)) weight += LIVELY.reachHome;
-    if (color !== leader && moves.some((m) => m.captures.some((hit) => hit.color === leader))) {
-      weight += LIVELY.catchLeader;
-    }
-    if (face === 6 && doubleSixSpark) {
-      weight += LIVELY.doubleSix;
-    }
     if (jumpSpark) {
-      const hitsStar = moves.some((m) => {
-        const g = getGlobalTrackIndex(color, m.toPos);
-        return g !== null && STAR_TRACK_INDICES.has(g);
-      });
-      const entersHome = moves.some((m) => m.fromPos < HOME_COL_START && m.toPos >= HOME_COL_START);
-      if (hitsStar) weight += LIVELY.safeJump;
-      if (entersHome) weight += LIVELY.homeEntry;
-      if (trailingGap >= 20 && face >= 5) weight += LIVELY.bigJump;
+      if (squares.some((g) => STAR_TRACK_INDICES.has(g))) weight += LIVELY.safeJump;
+      if (moves.some((m) => m.fromPos < HOME_COL_START && m.toPos >= HOME_COL_START)) weight += LIVELY.homeEntry;
+      if (match.gap >= 20 && face >= 5) weight += LIVELY.bigJump;
     }
-    return weight;
+    // Never turned down by a calm spell: nobody should be stranded while others finish.
+    if (needsRescue && moves.some((m) => m.entersPlay)) weight += LIVELY.rescueSix;
+    if (needsRescue && noneHome && moves.some((m) => m.toPos >= HOME_COL_START)) weight += LIVELY.firstHome;
+    if (match.late && victims.length > 0 && victims.every((c) => c !== leader && match.isFarBehind(c))) {
+      weight *= LIVELY.spareBehind;
+    }
+    return Math.max(LIVELY.min, Math.min(LIVELY.max, weight));
   });
   let roll = rand() * bag.reduce((sum, face) => sum + weights[face - 1], 0);
   let idx = 0;
@@ -1145,6 +1226,7 @@ function drawLively(next, color, rand) {
   }
   return bag.splice(idx, 1)[0];
 }
+
 
 function consumeFaceFromBag(next, color, face, rand) {
   refillBag(next, color, rand);
@@ -1305,6 +1387,297 @@ function detectNearMiss(preStakes, rolledValue) {
   return null;
 }
 
+/** One player's public position, measured the way the situations below need it. */
+function readPlayers(state) {
+  const limit = getFormatTokenCount(state);
+  const full = limit * (FINISH_POS + 1);
+  const players = state.turnOrder.map((color) => {
+    const tokens = state.tokens[color].slice(0, limit);
+    const progress = getPlayerProgress(state, color);
+    return {
+      color,
+      tokens,
+      progress,
+      left: full - progress,
+      home: tokens.filter((p) => p === FINISH_POS).length,
+      yard: tokens.filter((p) => p < 0).length,
+      onTrack: tokens.some((p) => p >= 0 && p < FINISH_POS),
+    };
+  });
+  const order = [...players].sort((a, b) => b.progress - a.progress);
+  let stakes = {};
+  return {
+    state,
+    limit,
+    full,
+    order,
+    leader: order[0],
+    of: (color) => players.find((p) => p.color === color),
+    rank: (color) => order.findIndex((p) => p.color === color),
+    rivalsOf: (color) => order.filter((p) => p.color !== color && !areTeammates(state, color, p.color)),
+    prey: (color) => (stakes[color] ||= getRollStakes(state, color)).preyTokens,
+    targets: (color) => (stakes[color] ||= getRollStakes(state, color)).hunterTargets,
+    homeDice: (color) => (stakes[color] ||= getRollStakes(state, color)).homePointDice,
+    late: (color) => order.some((p) => p.color !== color && !areTeammates(state, color, p.color)
+      && p.left <= full * LATE_SHARE),
+  };
+}
+
+const isSafePos = (color, pos) => pos >= HOME_COL_START || SAFE_TRACK_INDICES.has(getGlobalTrackIndex(color, pos));
+/** True when `test` holds now and did not before this event. */
+const becomes = (x, test) => test(x.now) && !test(x.was);
+/** Closest exposed rival piece ahead of `color`'s token, in steps (Infinity when none). */
+function stepsToPrey(view, color, pos) {
+  if (pos < 0 || pos >= HOME_COL_START) return Infinity;
+  const from = getGlobalTrackIndex(color, pos);
+  let best = Infinity;
+  for (const rival of view.rivalsOf(color)) {
+    for (const p of rival.tokens) {
+      if (p < 0 || isSafePos(rival.color, p)) continue;
+      const dist = (getGlobalTrackIndex(rival.color, p) - from + 52) % 52;
+      if (dist >= 1 && pos + dist < HOME_COL_START) best = Math.min(best, dist);
+    }
+  }
+  return best;
+}
+const stepsToStar = (color, pos) => (pos < 0 || pos >= HOME_COL_START ? null
+  : [1, 2, 3, 4, 5, 6].map((d) => (getGlobalTrackIndex(color, pos) + d) % 52).find((g) => STAR_TRACK_INDICES.has(g)) ?? null);
+
+/**
+ * Every match situation the game recognises. Each test reads `x`:
+ * `was`/`now` (board before and after), `me`, `ev`, `move` (null on a roll), `victims`, `legal`, `story`.
+ * They describe the match only. Dice odds come from readMatch, never from this table.
+ */
+const SITUATIONS = [
+  // Start
+  ['nobody_out', 'start', (x) => x.ev.type === 'no_moves' && x.now.order.every((p) => p.progress === 0)],
+  ['first_out', 'start', (x) => x.ev.type === 'enter' && x.was.order.every((p) => p.progress === 0)],
+  ['all_out_fast', 'start', (x) => x.ev.type === 'enter' && x.rolls <= x.count * 6
+    && becomes(x, (v) => v.order.every((p) => p.progress > 0))],
+  ['one_stuck', 'start', (x) => x.ev.type === 'no_moves' && x.story.dryTurns[x.me] >= 2
+    && x.now.of(x.me).progress === 0 && x.now.rivalsOf(x.me).every((p) => p.progress > 0)],
+  ['first_capture', 'start', (x) => x.victims.length > 0 && COLORS.every((c) => !x.was.state.capturesCount[c])],
+  // Race
+  ['neck_and_neck', 'race', (x) => Boolean(x.move) && becomes(x, (v) => {
+    const [a, b] = v.order;
+    return b.progress >= v.full * 0.5 && a.progress - b.progress <= 8 && b.left > 0 && !areTeammates(v.state, a.color, b.color);
+  })],
+  ['close_pack', 'race', (x) => Boolean(x.move) && becomes(x, (v) => v.order.length >= 3
+    && v.order[2].progress >= v.full * 0.25 && v.order[0].progress - v.order[2].progress <= 20)],
+  ['star_race', 'race', (x) => {
+    if (!x.move) return false;
+    const star = stepsToStar(x.me, x.move.toPos);
+    return star !== null && stepsToStar(x.me, x.move.fromPos) !== star
+      && x.now.rivalsOf(x.me).some((r) => r.tokens.some((p) => stepsToStar(r.color, p) === star));
+  }],
+  ['lane_race', 'race', (x) => {
+    const near = (p) => p >= HOME_COL_START - 6 && p < HOME_COL_START;
+    return Boolean(x.move) && near(x.move.toPos) && !near(x.move.fromPos)
+      && x.now.rivalsOf(x.me).some((r) => r.tokens.some(near));
+  }],
+  ['last_piece_duel', 'race', (x) => becomes(x, (v) => {
+    const ready = v.order.filter((p) => p.home === v.limit - 1);
+    return ready.length >= 2 && !areTeammates(v.state, ready[0].color, ready[1].color);
+  })],
+  ['lead_swings', 'race', (x) => Boolean(x.ev.leadChanged)
+    && x.story.leadChangesAt.filter((at) => x.rolls - at <= x.count * 6).length >= 2],
+  // Chase and attack
+  ['hunter_behind', 'chase', (x) => Boolean(x.move) && stepsToPrey(x.now, x.me, x.move.toPos) <= 6
+    && stepsToPrey(x.was, x.me, x.move.fromPos) > 6],
+  ['closing_in', 'chase', (x) => {
+    if (!x.move) return false;
+    const dist = stepsToPrey(x.now, x.me, x.move.toPos);
+    return dist > 6 && dist <= 12 && stepsToPrey(x.was, x.me, x.move.fromPos) > 12;
+  }],
+  ['two_hunters', 'chase', (x) => Boolean(x.move)
+    && becomes(x, (v) => v.order.some((p) => v.prey(p.color).some((t) => t.threatCount >= 2)))],
+  ['hunter_hunted', 'chase', (x) => x.victims.length > 0
+    && x.now.prey(x.me).some((t) => t.tokenIndex === x.move.tokenIndex)],
+  ['leader_in_reach', 'chase', (x) => x.legal.some((m) => m.captures.some((h) => h.color === x.now.leader.color))],
+  ['revenge_chance', 'chase', (x) => x.legal.some((m) => m.captures
+    .some((h) => h.color === x.now.state.telemetry.lastCapturer[x.me]))],
+  ['capture_streak', 'chase', (x) => x.victims.length > 0 && x.ev.captureStreak >= 2],
+  ['capture_or_home', 'chase', (x) => x.legal.some((m) => m.captures.length > 0) && x.legal.some((m) => m.finishes)],
+  // Danger and escape
+  ['one_from_safety', 'danger', (x) => x.upNext && x.now.prey(x.upNext).some((t) => {
+    const pos = x.now.of(x.upNext).tokens[t.tokenIndex];
+    return [1, 2, 3, 4, 5, 6].some((d) => isSafePos(x.upNext, pos + d));
+  })],
+  ['narrow_escape', 'danger', (x) => Boolean(x.move) && isSafePos(x.me, x.move.toPos)
+    && x.was.prey(x.me).some((t) => t.tokenIndex === x.move.tokenIndex)],
+  ['two_in_danger', 'danger', (x) => x.upNext && x.now.prey(x.upNext).length >= 2],
+  ['star_siege', 'danger', (x) => x.upNext && x.now.of(x.upNext).tokens.some((p) => {
+    if (p < 0 || p >= HOME_COL_START || !isSafePos(x.upNext, p)) return false;
+    const g = getGlobalTrackIndex(x.upNext, p);
+    return x.now.rivalsOf(x.upNext).some((r) => r.tokens.some((q) => {
+      const gap = q >= 0 && q < HOME_COL_START ? (g - getGlobalTrackIndex(r.color, q) + 52) % 52 : 0;
+      return gap >= 1 && gap <= 6;
+    }));
+  })],
+  ['forced_out', 'danger', (x) => Boolean(x.move) && x.move.fromPos >= 0 && isSafePos(x.me, x.move.fromPos)
+    && x.now.prey(x.me).some((t) => t.tokenIndex === x.move.tokenIndex)
+    && getLegalMoves(x.was.state, x.me, x.move.dice).length === 1],
+  ['caught_short', 'danger', (x) => x.victims.some((v) => isSafePos(v.color, v.fromPos + 1))],
+  // Rise and fall
+  ['dominating', 'swing', (x) => Boolean(x.move) && becomes(x, (v) => {
+    const rival = v.rivalsOf(v.leader.color)[0];
+    return Boolean(rival) && v.leader.progress - rival.progress >= v.full * 0.25;
+  })],
+  ['leader_caught', 'swing', (x) => x.rolls >= x.count * 5 && x.victims.some((v) => v.color === x.was.leader.color)],
+  ['collapse', 'swing', (x) => x.victims.some((v) => {
+    const gap = (view) => view.leader.progress - view.of(v.color).progress;
+    return x.story.peakLead[v.color] >= x.now.full * 0.12 && x.story.lastHitAt[v.color] !== undefined
+      && gap(x.now) >= x.now.full * 0.1 && gap(x.was) < x.now.full * 0.1;
+  })],
+  ['rises_again', 'swing', (x) => Boolean(x.ev.leadChanged) && x.now.leader.color === x.me
+    && Boolean(x.story.lostLead[x.me]) && x.story.gapSinceLead[x.me] >= x.now.full * 0.12],
+  ['last_to_middle', 'swing', (x) => Boolean(x.move) && x.count >= 3 && x.now.of(x.me).progress >= x.now.full * 0.2
+    && x.was.rank(x.me) === x.count - 1 && x.now.rank(x.me) > 0 && x.now.rank(x.me) < x.count - 1],
+  ['last_to_first', 'swing', (x) => Boolean(x.ev.leadChanged) && x.now.leader.color === x.me
+    && Boolean(x.story.wasLast[x.me]) && x.story.gapSinceLead[x.me] >= x.now.full * 0.2],
+  ['sneak_ahead', 'swing', (x) => Boolean(x.ev.leadChanged) && x.now.leader.color === x.me
+    && x.rolls >= x.count * 10 && !x.now.state.capturesCount[x.me]],
+  ['third_benefits', 'swing', (x) => Boolean(x.ev.leadChanged) && x.victims.length > 0
+    && x.now.leader.color !== x.me && x.victims.every((v) => v.color !== x.now.leader.color)],
+  // Luck
+  ['double_six', 'luck', (x) => Boolean(x.ev.doubleSix)],
+  ['triple_six', 'luck', (x) => x.ev.type === 'triple_six'],
+  ['missed_capture', 'luck', (x) => x.ev.nearMiss?.kind === 'capture'],
+  ['missed_win', 'luck', (x) => x.ev.nearMiss?.kind === 'match_point'],
+  ['perfect_number', 'luck', (x) => {
+    if (x.ev.type !== 'rolled') return false;
+    const wanted = new Set([...x.was.targets(x.me).map((t) => t.die), ...x.was.homeDice(x.me)]);
+    return wanted.size === 1 && wanted.has(x.ev.dice);
+  }],
+  ['luck_turns', 'luck', (x) => x.ev.type === 'rolled' && x.story.dryTurns[x.me] >= 3],
+  ['bonus_spree', 'luck', (x) => !x.move && x.story.turn.color === x.me && x.story.turn.rolls === 3],
+  // Sad moments the dice soften
+  ['caught_near_home', 'sad', (x) => x.victims.some((v) => v.fromPos >= HOME_COL_START - 6)],
+  ['caught_twice', 'sad', (x) => x.victims.some((v) => x.rolls - (x.story.lastHitAt[v.color] ?? -Infinity) <= x.count * 4)],
+  ['all_back', 'sad', (x) => x.victims.some((v) => !x.now.of(v.color).onTrack)],
+  ['none_home_late', 'sad', (x) => becomes(x, (v) => v.order.some((p) => p.home === 0 && v.late(p.color)))],
+  ['yard_late', 'sad', (x) => becomes(x, (v) => v.order.some((p) => p.yard > 0 && v.late(p.color)))],
+  ['dry_spell', 'sad', (x) => x.ev.type === 'no_moves' && x.story.dryTurns[x.me] === 3],
+  // Finish
+  ['one_to_go', 'finish', (x) => Boolean(x.move) && x.now.of(x.me).home === x.now.limit - 1
+    && x.was.of(x.me).home < x.now.limit - 1],
+  ['exact_wait', 'finish', (x) => x.ev.type === 'no_moves' && isWaitingForExact(x.now, x.me)],
+  ['leader_waits', 'finish', (x) => x.ev.type === 'no_moves' && x.now.leader.color === x.me
+    && isWaitingForExact(x.now, x.me) && x.now.rivalsOf(x.me)[0]?.left <= x.now.full * 0.2],
+  ['win_stopped', 'finish', (x) => x.victims.some((v) => x.was.of(v.color).home === x.was.limit - 1 && v.fromPos >= 39)],
+  ['photo_finish', 'finish', (x) => {
+    if (x.ev.type !== 'match_finished') return false;
+    const winner = x.now.state.rankings[0];
+    const { score } = x.now.state.telemetry;
+    return x.now.rivalsOf(winner).some((r) => (x.isRush ? score[winner] - score[r.color] <= 15 : r.left <= 15));
+  }],
+  ['comeback_win', 'finish', (x) => x.ev.type === 'match_finished'
+    && x.story.maxGap[x.now.state.rankings[0]] >= x.now.full * 0.2],
+  ['second_place_fight', 'finish', (x) => {
+    if (x.ev.type !== 'match_finished' && x.ev.type !== 'player_finished') return false;
+    const [first, second, third] = x.now.order;
+    return Boolean(third) && first.progress - second.progress >= x.now.full * 0.25 && second.progress - third.progress <= 20;
+  }],
+  ['final_swing', 'finish', (x) => x.isRush && x.now.state.rushDoublePoints
+    && topScorer(x.was.state) !== topScorer(x.now.state)],
+];
+
+export const SITUATION_IDS = SITUATIONS.map(([id]) => id);
+export const SITUATION_GROUP = Object.fromEntries(SITUATIONS.map(([id, group]) => [id, group]));
+
+function isWaitingForExact(view, color) {
+  const p = view.of(color);
+  return p.home === view.limit - 1 && p.tokens.some((pos) => pos >= HOME_COL_START && pos < FINISH_POS);
+}
+
+function topScorer(state) {
+  return state.turnOrder.reduce((best, c) => (state.telemetry.score[c] > state.telemetry.score[best] ? c : best));
+}
+
+/** Names every situation that `event` (the step from `before` to `after`) brought about. */
+export function detectSituations(before, after, event, story) {
+  const isMove = Boolean(after.lastMove) && after.lastMove.seq === after.seq && !after.lastMove.greedSlip;
+  const x = {
+    was: readPlayers(before),
+    now: readPlayers(after),
+    me: isMove ? after.lastMove.color : event.color,
+    ev: event,
+    move: isMove ? after.lastMove : null,
+    victims: isMove ? after.lastMove.capturedFrom : [],
+    legal: event.type === 'rolled' ? getLegalMoves(after, event.color, event.dice) : [],
+    upNext: after.phase === 'playing' && after.turnPhase === 'roll' ? after.currentColor : null,
+    rolls: after.rollCount,
+    count: after.turnOrder.length,
+    isRush: after.rules.matchFormat === 'rush',
+    story,
+  };
+  return SITUATIONS.filter(([, , test]) => test(x)).map(([id]) => id);
+}
+
+/** Short lines shown over the board, most important first. */
+export const MOMENT_TEXT = {
+  last_to_first: 'From last to first!',
+  leader_caught: 'Leader caught!',
+  one_to_go: 'One piece to go!',
+  rises_again: 'Back in the race!',
+  neck_and_neck: 'Neck and neck!',
+  narrow_escape: 'Close call!',
+  hunter_behind: 'Hunter behind!',
+};
+const MOMENT_GAP_ROLLS = 10; // Between any two ordinary messages
+const MOMENT_REPEAT_ROLLS = 30; // Before the same message may show again
+const BIG_MOMENTS = new Set(['last_to_first', 'leader_caught', 'one_to_go', 'rises_again']);
+
+function pickMoment(found, story, rolls) {
+  const id = Object.keys(MOMENT_TEXT).find((m) => found.includes(m)
+    && rolls - (story.momentAt[m] ?? -Infinity) >= (BIG_MOMENTS.has(m) ? MOMENT_GAP_ROLLS : MOMENT_REPEAT_ROLLS)
+    && (BIG_MOMENTS.has(m) || rolls - story.lastMomentAt >= MOMENT_GAP_ROLLS));
+  if (!id) return null;
+  story.lastMomentAt = rolls;
+  story.momentAt[id] = rolls;
+  return id;
+}
+
+/** Records what `event` did to the match: situations, excitement, story and at most one message. */
+function noteEvent(before, next, event) {
+  const { director } = next;
+  const { story } = director;
+  const isMove = Boolean(next.lastMove) && next.lastMove.seq === next.seq && !next.lastMove.greedSlip;
+  const found = detectSituations(before, next, event, story);
+  director.situations = found;
+
+  const color = isMove ? next.lastMove.color : event.color;
+  if (isMove) {
+    const { capturedFrom, finishedToken } = next.lastMove;
+    for (const hit of capturedFrom) story.lastHitAt[hit.color] = next.rollCount;
+    director.heat += capturedFrom.length + (finishedToken ? 1 : 0) + (event.leadChanged ? 0.5 : 0);
+    if (event.leadChanged) story.leadChangesAt = [...story.leadChangesAt, next.rollCount].slice(-6);
+    const hasOwnCallout = ['enter', 'player_finished', 'match_finished'].includes(event.type)
+      || (event.type === 'capture' && (event.isRevenge || event.captureStreak >= 2));
+    if (!hasOwnCallout) event.moment = pickMoment(found, story, next.rollCount);
+    if (event.moment) event.message += ` ${MOMENT_TEXT[event.moment]}`;
+  } else if (event.dice) {
+    story.turn = { color, rolls: story.turn.color === color ? story.turn.rolls + 1 : 1 };
+    story.dryTurns[color] = event.type === 'no_moves' ? story.dryTurns[color] + 1 : 0;
+  }
+  if (next.currentColor !== color) story.turn = { color: null, rolls: 0 };
+
+  const { order } = readPlayers(next);
+  order.forEach((p, i) => {
+    if (i === 0) {
+      const rival = order.find((r) => r !== p && !areTeammates(next, p.color, r.color));
+      story.gapSinceLead[p.color] = 0;
+      story.wasLast[p.color] = false;
+      if (rival) story.peakLead[p.color] = Math.max(story.peakLead[p.color], p.progress - rival.progress);
+      return;
+    }
+    story.maxGap[p.color] = Math.max(story.maxGap[p.color], order[0].progress - p.progress);
+    story.gapSinceLead[p.color] = Math.max(story.gapSinceLead[p.color], order[0].progress - p.progress);
+    if (story.peakLead[p.color] > 0) story.lostLead[p.color] = true;
+    if (i === order.length - 1) story.wasLast[p.color] = true;
+  });
+}
+
 function awardCharge(next, color, amount = 1) {
   if (!next.rules?.chargeEnabled) return false;
   const prev = next.charge[color] || 0;
@@ -1405,6 +1778,7 @@ function applyRollInternal(state, rollValue, rng = null, fromChoice = false) {
   next.rollCount += 1;
   next.telemetry.rollHistogram[color][value - 1] += 1;
   next.director.turnsSinceEvent += 1;
+  next.director.heat *= HEAT_FADE;
   tickMysteryTiles(next, rng);
 
   const rankedPre = getRankOrderByProgress(next).filter((e) => e.rankIdx === -1);
@@ -1488,6 +1862,7 @@ function applyRollInternal(state, rollValue, rng = null, fromChoice = false) {
     next.telemetry.stakes = getRollStakes(next, next.currentColor);
     next.lastEvent = event;
     next.seq += 1;
+    noteEvent(state, next, event);
     return { state: next, error: null, event };
   }
 
@@ -1518,6 +1893,7 @@ function applyRollInternal(state, rollValue, rng = null, fromChoice = false) {
     next.telemetry.stakes = getRollStakes(next, next.currentColor);
     next.lastEvent = event;
     next.seq += 1;
+    noteEvent(state, next, event);
     return { state: next, error: null, event };
   }
 
@@ -1549,6 +1925,7 @@ function applyRollInternal(state, rollValue, rng = null, fromChoice = false) {
   next.bountyTarget = computeBountyTarget(next);
   next.lastEvent = event;
   next.seq += 1;
+  noteEvent(state, next, event);
   return { state: next, error: null, event };
 }
 
@@ -1934,6 +2311,7 @@ export function applyMove(state, tokenIndex, rng = null) {
     };
     next.lastEvent = event;
     next.seq += 1;
+    noteEvent(state, next, event);
     return { state: next, error: null, event };
   }
 
@@ -2015,6 +2393,7 @@ export function applyMove(state, tokenIndex, rng = null) {
   };
   next.lastEvent = event;
   next.seq += 1;
+  noteEvent(state, next, event);
   return { state: next, error: null, event };
 }
 
@@ -2027,6 +2406,7 @@ export function skipTurn(state) {
   ensureExtendedState(next);
   const color = next.currentColor;
   advanceTurn(next, color);
+  next.director.story.turn = { color: null, rolls: 0 };
   next.skipCount = (next.skipCount || 0) + 1;
   next.telemetry.stakes = getRollStakes(next, next.currentColor);
   const event = {
@@ -2118,6 +2498,7 @@ export function finishRushMatch(state) {
   };
   next.lastEvent = event;
   next.seq += 1;
+  noteEvent(state, next, event);
   return { state: next, error: null, event };
 }
 

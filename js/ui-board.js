@@ -10,6 +10,7 @@ import {
   MAIN_TRACK,
   STAR_TRACK_INDICES,
   FINISH_POS,
+  HOME_COL_START,
   TOKENS_PER_PLAYER,
   getGlobalTrackIndex,
   getTokenGridCoords,
@@ -19,7 +20,7 @@ import {
   getRollStakes,
   isHomeUnlocked,
   isTokenShielded,
-} from './ludo-engine.js?v=20261220w';
+} from './ludo-engine.js?v=20261220zc';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 

@@ -5,6 +5,7 @@
  */
 
 import {
+  MOMENT_TEXT,
   COLORS,
   COLOR_META,
   DEFAULT_RULES,
@@ -27,10 +28,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220w';
-import { createBoardRenderer } from './ui-board.js?v=20261220w';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220w';
-import { createSoundEngine } from './sound.js?v=20261220w';
+} from './ludo-engine.js?v=20261220zc';
+import { createBoardRenderer } from './ui-board.js?v=20261220zc';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zc';
+import { createSoundEngine } from './sound.js?v=20261220zc';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
@@ -1924,7 +1925,10 @@ async function animateCompletedMove(move, ev) {
 function showEventCallout(ev) {
   if (!ev) return;
   const bonusText = ev.bonus ? ' Roll again' : '';
-  if (ev.type === 'capture') {
+  if (MOMENT_TEXT[ev.moment]) {
+    const tone = ev.type === 'capture' ? 'capture' : ev.type === 'home' ? 'home' : 'safe';
+    board.showCallout(`${MOMENT_TEXT[ev.moment]}${bonusText}`, tone);
+  } else if (ev.type === 'capture') {
     if (ev.isRevenge) {
       board.showCallout(`Revenge!${bonusText}`, 'capture');
     } else if ((ev.captureStreak || 0) >= 2) {

@@ -65,7 +65,12 @@ rushDoublePoints: boolean
 
 - **Absent players**: `skipTurn(state)` passes the turn without rolling and increments `skipCount`. `removePlayer(state, color)` empties the seat and ends the match when one unfinished player remains; in 2v2 the other team wins at once.
 - **Dice Modes (`drawDieValue`)**:
-  - `lively` (default, `drawLively`): draws from the player's own bag, so each player gets every number equally often (counts never differ by more than 4). Only the order leans, by the `LIVELY` weights: away from rolls with no move, toward leaving a full yard, reaching home and catching the leader (by points in Rush). After one 6, a second is sometimes boosted (`doubleSix`, about 16% against 9% without it); a third never is while three 6s lose the turn. Players behind the leader sometimes lean toward stars, home-lane entry and, 20+ steps behind, a 5 or 6 (`safeJump`, `homeEntry`, `bigJump`). The weights are the same for every seat and the leader gets no catch-up bonus. Players are told this in the Rules dialog; keep that text true if the weights change.
+  - `lively` (default, `drawLively`): draws from the player's own bag, so each player gets every number equally often (counts never differ by more than 4). Only the order leans. `readMatch` reads the match from public facts plus `director.heat`, and the `LIVELY` weights apply in lanes:
+    - Thrill (catch or get within 6 of the leader, revenge, escape danger, second 6), multiplied by `push = target - heat`. The target rises with match progress; heat rises with captures, homes and lead changes and fades every roll, so quiet play is pushed up and several shocks bring plain dice back.
+    - Progress (leave a full yard, reach home; for players behind also star, home lane, 5 or 6): not scaled.
+    - Rescue (a 6 for a yard piece, the first piece home) once a rival has at most `RESCUE_SHARE` of the race left: never turned down.
+    - Spare: late captures of a player already far behind are rarer, never impossible.
+    - Limits: weights stay between `LIVELY.min` and `LIVELY.max`; a third 6 is never boosted; the leader gets no chase, revenge or rescue bonus but is never made worse off; partners are never hunted. Near misses are never made more likely, on purpose. Players are told how the dice lean in the Rules dialog; keep that text true if this changes.
   - `bag`: 12-tile per-color shuffled bag (`[1..6, 1..6]`), refills `[1..6]` + reshuffles when `length <= 3`.
   - `fair`: uniform `1..6`.
   - `director`: Story-Arc Party Director atop Smooth Bag. On `startGame`, picks `openingProfile`: `fast_break` (42%), `wild_clash` (33%), or `sleeper` (25%). Enforces hard escape valve `drought >= 8` -> `6`, `escape_spark` at `drought >= 4`, tension build (`>=68` or `turnsSinceEvent >= 8`), fake-out `quiet` (35%), `comeback_spark` (trailing >=24, max 2/player), `hunter_window`, `high_voltage`, then cooldown.
@@ -77,6 +82,12 @@ rushDoublePoints: boolean
 - **Leader Bounty (`computeBountyTarget`)**: Active when leader leads by `>=28` progress or has `>=2` finished while another has `0`; targets leader's furthest unshielded exposed track token. Capturer earns `+30*mult` Rush pts + free jailbreak (or `+2` charge if no yard piece).
 - **5m Rush (`finishRushMatch`)**: `open` start (`[0,-1,-1,-1]`, starts with `1` pt). Scoring (`scoreMult = rushDoublePoints ? 2 : 1`): `+steps`, `+15` capture, `+30` bounty, `+25` token home, `+50` all finished. Ties break on team score (if 2v2) -> score -> progress -> captures.
 - **Win conditions**: `firstWinnerEnds` (1st finisher), `teamMode` (both partners finished or `quickWon`), or `<= 1` unfinished player.
+
+### Match situations and messages
+
+- `SITUATIONS` is a table of 54 named tests (`SITUATION_IDS`, `SITUATION_GROUP`). `noteEvent` runs after every roll and move, stores the matches in `director.situations` and updates `director.story` (biggest lead, biggest gap, last place, captures suffered, dry turns). Both are hidden from guests with the rest of `director`.
+- The table describes the match only. Dice odds never read it, so adding a situation cannot change fairness.
+- `event.moment` is at most one id from `MOMENT_TEXT`, chosen by `pickMoment` in priority order with a cooldown. The text is also added to `event.message`, so screen readers hear it. Revenge and capture streaks keep their own callouts.
 
 ## 5. Bot AI
 

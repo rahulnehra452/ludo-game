@@ -136,3 +136,11 @@ test('The turn card says who everyone is waiting for', async () => {
   assert.ok(await until(() => app.el('turn-status').textContent === 'Away. Their turn will be skipped'));
   app.stop();
 });
+
+test('A capture plays through and the capturing player rolls again', async () => {
+  const app = await loadHost(match({ next: { ruby: 3, saffron: 2 }, tokens: { ruby: [1, -1, -1, -1], saffron: [30, -1, -1, -1] } }));
+  app.el('btn-roll').click();
+  assert.ok(await until(() => app.lastState()?.lastEvent?.type === 'capture'), 'the capture never finished');
+  assert.ok(await until(() => !app.el('btn-roll').disabled), 'the match stopped after the capture');
+  app.stop();
+});
