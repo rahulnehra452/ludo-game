@@ -20,7 +20,7 @@ import {
   getRollStakes,
   isHomeUnlocked,
   isTokenShielded,
-} from './ludo-engine.js?v=20261220zf';
+} from './ludo-engine.js?v=20261220zg';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -531,12 +531,13 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
     pill.className = `board-callout board-callout--${tone}`;
     pill.textContent = text;
     calloutLayer.appendChild(pill);
+    const showMs = Math.min(3000, Math.max(1800, 1100 + text.length * 45));
     calloutTimer = window.setTimeout(() => {
       pill.classList.add('is-leaving');
       window.setTimeout(() => {
         if (pill.parentElement === calloutLayer) pill.remove();
-      }, 240);
-    }, 980);
+      }, 280);
+    }, showMs);
   };
 
   const fireVictoryConfetti = () => {
@@ -604,8 +605,8 @@ export function createBoardRenderer(container, onTokenSelect, callbacks = {}) {
       pill.classList.add('is-leaving');
       window.setTimeout(() => {
         if (pill.parentElement === reactionLayer) pill.remove();
-      }, 220);
-    }, 1600);
+      }, 280);
+    }, 2400);
   };
 
   const computeCellStacks = (state) => {
