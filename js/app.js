@@ -28,10 +28,10 @@ import {
   removePlayer,
   chooseBotMove,
   activeSeatColors,
-} from './ludo-engine.js?v=20261220zj';
-import { createBoardRenderer } from './ui-board.js?v=20261220zj';
-import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zj';
-import { createSoundEngine } from './sound.js?v=20261220zj';
+} from './ludo-engine.js?v=20261220zk';
+import { createBoardRenderer } from './ui-board.js?v=20261220zk';
+import { createFree4TalkBridge, ROLE, DISPLAY_MODE } from './free4talk.js?v=20261220zk';
+import { createSoundEngine } from './sound.js?v=20261220zk';
 
 const STORAGE_THEME = 'royal_ludo_theme';
 const STORAGE_MUTED = 'royal_ludo_muted';
